@@ -67,7 +67,7 @@
 
 <header class="terminal-bar">
   <a class="wordmark" href={base + "/"}
-    ><span aria-hidden="true">▥</span> Crypto Mood</a
+    ><img src={base + "/icon-192.png"} width="24" height="24" alt="" /> Crypto Mood</a
   >
   <nav aria-label="Workspace">
     {#each links as link}<a
