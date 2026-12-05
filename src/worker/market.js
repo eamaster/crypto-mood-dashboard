@@ -1,6 +1,8 @@
 import { SUPPORTED_COINS, frames, settings } from "../config/constants";
 import { indicators, consensus } from "../core/analysis";
 import { analyzeSentimentWithKeywords } from "../core/headlines";
+import { headlines } from "./headline-feed";
+import { sma, bollinger, rsiSeries } from "../core/indicators";
 import { forecast } from "./reasoning";
 
 export class Fault extends Error {
@@ -132,22 +134,9 @@ export async function quote(env, coin) {
   });
 }
 export async function news(env, coin) {
-  if (!env.NEWSAPI_KEY) return [];
-  return cached(env, "headlines:2:" + coin, settings.newsTTL, async () => {
-    const data = await upstream(
-      "https://newsapi.org/v2/everything?language=en&sortBy=publishedAt&pageSize=15&q=" +
-        encodeURIComponent(SUPPORTED_COINS[coin].name + " AND crypto"),
-      { "X-Api-Key": env.NEWSAPI_KEY },
-    );
-    return data.articles
-      .filter((a) => typeof a.title === "string" && /^https?:\/\//i.test(a.url))
-      .map(({ title, url, publishedAt, source }) => ({
-        title,
-        url,
-        publishedAt,
-        source: source?.name,
-      }));
-  });
+  return cached(env, "headlines:3:" + coin, settings.newsTTL, () =>
+    headlines(env, coin),
+  );
 }
 export async function snapshot(env, coin, frame) {
   const [{ candles, source }, price, articles] = await Promise.all([
@@ -162,6 +151,7 @@ export async function snapshot(env, coin, frame) {
     support: Math.min(...candles.slice(-20).map((c) => c.low)),
     resistance: Math.max(...candles.slice(-20).map((c) => c.high)),
   };
+  const oscillator = rsiSeries(candles.map((c) => c.close));
   const ai = await forecast(env, coin, frame, {
     ta,
     levels,
@@ -186,7 +176,12 @@ export async function snapshot(env, coin, frame) {
     levels,
     ai,
     signal,
-    candles: candles.slice(-frames[frame].count).map((c) => {
+    candles: candles.slice(-frames[frame].count).map((c, index, displayed) => {
+      const endIndex = candles.length - displayed.length + index + 1;
+      const window = candles
+        .slice(Math.max(0, endIndex - 50), endIndex)
+        .map((row) => row.close);
+      const bands = bollinger(window);
       const end = c.time + frames[frame].minutes * 60000;
       const observed = articles.filter(
         (a) =>
@@ -195,6 +190,11 @@ export async function snapshot(env, coin, frame) {
       );
       return {
         ...c,
+        rsi: oscillator[endIndex - 1],
+        sma20: bands?.middle ?? null,
+        sma50: sma(window, 50),
+        upper: bands?.upper ?? null,
+        lower: bands?.lower ?? null,
         sentiment: observed.length
           ? analyzeSentimentWithKeywords(observed).score
           : null,

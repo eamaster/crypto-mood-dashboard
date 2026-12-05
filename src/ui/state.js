@@ -66,7 +66,6 @@ export async function refresh({ automatic = false } = {}) {
     }
   } catch (e) {
     if (id === seq) {
-      market.set(null);
       missingRoute = e.status === 404;
       issue.set(missingRoute ? "The market API is unavailable. Retry after the Worker deployment completes." : e.message);
     }

@@ -30,7 +30,10 @@ export function sma(values: number[], period: number): number | null {
  * @param period - RSI period (default 14)
  * @returns RSI value (0-100) or null if insufficient data
  */
-export function rsiWilder(values: number[], period = 14): number | null {
+export function rsiSeries(values: number[], period = 14): (number | null)[] {
+  const result = Array<number | null>(
+    Array.isArray(values) ? values.length : 0,
+  ).fill(null);
   if (
     !Array.isArray(values) ||
     !Number.isInteger(period) ||
@@ -38,7 +41,7 @@ export function rsiWilder(values: number[], period = 14): number | null {
     values.length <= period ||
     !values.every(Number.isFinite)
   )
-    return null;
+    return result;
   let avgGain = 0,
     avgLoss = 0;
   for (let i = 1; i < values.length; i++) {
@@ -52,10 +55,18 @@ export function rsiWilder(values: number[], period = 14): number | null {
       avgGain += (gain - avgGain) / period;
       avgLoss += (loss - avgLoss) / period;
     }
+    if (i >= period)
+      result[i] = avgLoss
+        ? 100 - 100 / (1 + avgGain / avgLoss)
+        : avgGain
+          ? 100
+          : 50;
   }
-  if (!avgLoss) return avgGain ? 100 : 50;
-  const rs = avgGain / avgLoss;
-  return 100 - 100 / (1 + rs);
+  return result;
+}
+
+export function rsiWilder(values: number[], period = 14): number | null {
+  return rsiSeries(values, period).at(-1) ?? null;
 }
 
 /**

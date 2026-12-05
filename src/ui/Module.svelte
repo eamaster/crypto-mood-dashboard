@@ -19,12 +19,14 @@
     live = false,
     timer,
     generation = 0;
-  let headlines = "";
+  let headlines = "",
+    lastAsset;
   async function load(asset) {
     const id = ++generation;
     error = "";
     loading = true;
-    data = null;
+    if (lastAsset !== asset) data = null;
+    lastAsset = asset;
     try {
       let result;
       if (mode === "sentiment-analyzer") {
@@ -93,9 +95,9 @@
           >{live ? "Pause updates" : "Update every minute"}</button
         >{/if}
     </div>{/if}
-  {#if loading}<p role="status">Loading…</p>{:else if error}<p role="status">
+  {#if loading}<p role="status">Refreshing…</p>{/if}{#if error}<p role="status">
       {error}
-    </p>{:else if data}
+    </p>{/if}{#if data}
     {#if mode === "price-fetcher"}<h2>{money(data.price)}</h2>
       <p>{pct(data.change24h)} over 24 hours · {data.source}</p>
     {:else if mode === "coin-news"}{#each data.headlines as a}<div class="line">

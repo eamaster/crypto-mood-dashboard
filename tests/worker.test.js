@@ -33,6 +33,7 @@ beforeAll(async () => {
     d1Databases: ["DB"],
     outboundService: async (req) => {
       const u = new URL(req.url);
+      if(u.hostname === "www.coindesk.com") return new Response("<rss><channel><item><title>Bitcoin market update</title><link>https://www.coindesk.com/example</link><pubDate>"+new Date(Date.now()-7200000).toUTCString()+"</pubDate></item></channel></rss>");
       if (u.pathname.endsWith("/stats"))
         return Response.json({ last: "100", open: "80" });
       const step = Number(u.searchParams.get("interval")) * 60,
@@ -60,6 +61,10 @@ beforeAll(async () => {
 afterAll(async () => await mf?.dispose());
 it("shares one snapshot and serves legacy public routes", async () => {
   const s = await (await call("/api/market")).json();
+  expect(s.articles[0].source).toBe("CoinDesk");
+  expect(s.candles.some(c=>Number.isFinite(c.sentiment))).toBe(true);
+  expect(s.candles.at(-1).sma20).toBe(s.ta.sma20);
+  expect(s.candles.at(-1).rsi).toBe(s.ta.rsi);
   expect(s.ta.rsi).toBe(50);
   expect(s.ta.sma50).toBe(101);
   for (const path of ["/api/ta", "/api/ai/predict"])
