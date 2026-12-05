@@ -1,30 +1,15 @@
-# Deploy the Worker
+# Production release
 
-Use Node 22 or later. From the repository root, authenticate Wrangler to account 767ce92674d0bd477eef696c995faf16 and build the Worker assets.
+A push to main or a manual run of **Deploy Worker and GitHub Pages** runs the application checks, builds the Worker assets, resolves the configured D1 database by name, applies migrations and deploys the Worker. The workflow checks the live market snapshot before it publishes the GitHub Pages build.
+
+Set the repository Actions secret `CLOUDFLARE_API_TOKEN` for the account in `wrangler.toml`. The credential must support Worker deployment, the configured bindings, and D1 discovery, creation and migration. Optional news credentials remain Worker secrets.
+
+To release from a signed-in workstation, use Node 22 or later and run the same Worker release command from the repository root.
 
 ```sh
 npm ci
 npx wrangler login
-npx wrangler whoami
-npx wrangler d1 list
+npm run release:worker
 ```
 
-If crypto-mood-dashboard does not already exist, create it once.
-
-```sh
-npx wrangler d1 create crypto-mood-dashboard
-```
-
-Copy the returned database UUID into the existing [[d1_databases]] section of wrangler.toml as database_id. Preserve the existing RATE_LIMIT_KV namespace ID. To enable headlines, set NEWSAPI_KEY with Wrangler. Model selection can be overridden through AI_PRIMARY and AI_FALLBACK Worker variables. Check model access and billing in the target account.
-
-```sh
-npx wrangler secret put NEWSAPI_KEY
-npx wrangler d1 migrations apply DB --local
-npm test -- --run
-npm run build
-npx wrangler deploy --dry-run
-npx wrangler d1 migrations apply DB --remote
-npx wrangler deploy
-```
-
-Open https://crypto-mood-dashboard-production.smah0085.workers.dev and verify a current quote, model outlook, guest creation and a paper order. Cron runs every five minutes. Logs and traces are enabled. GitHub Pages uses PAGES_BUILD=1 and does not deploy the Worker.
+If the configured database already exists, the release uses it. A missing database is created using the configured name. The temporary Wrangler configuration contains the resolved UUID and uses the existing KV namespace. After repairing a missing credential or a temporary provider outage, rerun the failed workflow to complete Pages publication.

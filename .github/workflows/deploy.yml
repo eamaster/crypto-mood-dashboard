@@ -1,4 +1,4 @@
-name: Deploy SvelteKit App to GitHub Pages
+name: Deploy Worker and GitHub Pages
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: 'pages'
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -29,6 +29,21 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify application
+        run: |
+          npm run check
+          npm test -- --run
+
+      - name: Migrate D1, deploy Worker and verify live market data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Configure the CLOUDFLARE_API_TOKEN repository Actions secret and rerun this job."
+            exit 1
+          fi
+          npm run release:worker
 
       - name: Build SvelteKit app
         env:
