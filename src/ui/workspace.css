@@ -1,0 +1,258 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  min-height: 100vh;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+:root {
+  --bg: #10191e;
+  --panel: #17232b;
+  --ink: #e3edea;
+  --quiet: #acc0c4;
+  --line: #34464f;
+  --accent: #80dac3;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f1f5f4;
+  --panel: #fff;
+  --ink: #142927;
+  --quiet: #475f61;
+  --line: #c7d6d2;
+  --accent: #096750;
+  color-scheme: light;
+}
+body,
+body.dark-theme {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    16px/1.5 Inter,
+    system-ui,
+    sans-serif;
+}
+.terminal-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.7rem max(1rem, calc((100vw - 1440px) / 2));
+  flex-wrap: wrap;
+}
+.terminal-bar nav,
+.actions,
+.segments,
+.page-heading,
+.section-title,
+.line {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+.terminal-bar nav {
+  flex: 1;
+}
+.terminal-bar a,
+.workspace a {
+  color: var(--accent);
+}
+.terminal-bar nav a {
+  color: var(--quiet);
+  font-size: 0.86rem;
+}
+.terminal-bar a[aria-current] {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.wordmark {
+  font-weight: 750;
+  white-space: nowrap;
+}
+.wordmark span {
+  font-size: 1.4rem;
+}
+.workspace {
+  max-width: 1360px;
+  margin: auto;
+  padding: clamp(16px, 3vw, 48px);
+  width: 100%;
+  box-sizing: border-box;
+}
+.workspace h1 {
+  font-size: clamp(1.9rem, 4vw, 3.4rem);
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  margin: 0.4rem 0 1.3rem;
+  color: var(--ink);
+}
+.workspace h2,
+.workspace h3 {
+  color: var(--ink);
+  margin: 0.2rem 0 0.8rem;
+}
+.workspace small,
+.muted,
+.section-title span,
+.kpis span,
+.terminal-foot {
+  color: var(--quiet);
+}
+.page-heading,
+.section-title,
+.line {
+  justify-content: space-between;
+}
+.page-heading {
+  margin-bottom: 1rem;
+}
+.kpis,
+.market-grid,
+.module-grid {
+  display: grid;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.kpis {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.market-grid {
+  grid-template-columns: 1.65fr 1fr;
+}
+.module-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.surface,
+.kpis article,
+.message {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: clamp(16px, 2vw, 28px);
+  min-width: 0;
+}
+.workspace > .surface {
+  margin: 1rem 0;
+}
+.kpis strong,
+.kpis span,
+.kpis small {
+  display: block;
+}
+.kpis strong {
+  font-size: clamp(20px, 2.2vw, 34px);
+  margin: 0.4rem 0;
+}
+.line {
+  border-bottom: 1px solid var(--line);
+  padding: 0.65rem 0;
+}
+.plot {
+  height: clamp(220px, 30vw, 360px);
+  position: relative;
+}
+.terminal-bar button,
+.workspace button,
+.workspace select,
+.workspace input,
+.terminal-bar select,
+.message button,
+.message input,
+.actions a,
+.pill {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  font: inherit;
+}
+.actions label {
+  display: grid;
+  gap: 0.3rem;
+}
+.actions {
+  align-items: end;
+  margin: 1rem 0;
+}
+.workspace .primary,
+.workspace button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: bold;
+}
+.message {
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.terminal-foot {
+  text-align: center;
+  padding: 2rem;
+}
+.workspace table {
+  width: 100%;
+  text-align: left;
+  font-size: 0.9rem;
+}
+.surface {
+  overflow: auto;
+}
+.skeleton {
+  animation: pulse 1.5s ease-in-out infinite alternate;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.65;
+  }
+}
+@media (max-width: 850px) {
+  .market-grid {
+    grid-template-columns: 1fr;
+  }
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .terminal-bar nav {
+    order: 5;
+    flex-basis: 100%;
+    overflow: auto;
+    flex-wrap: nowrap;
+  }
+  .terminal-bar nav a {
+    white-space: nowrap;
+  }
+  .terminal-bar {
+    position: static;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+.feed {
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+.surface textarea {
+  display: block;
+  width: 100%;
+  font: inherit;
+  padding: 0.8rem;
+  margin: 0.5rem 0 1rem;
+}
+.terminal-bar .wordmark,
+.terminal-bar a {
+  white-space: nowrap;
+}

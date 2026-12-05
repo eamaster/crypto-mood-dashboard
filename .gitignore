@@ -43,4 +43,5 @@ Thumbs.db
 temp/
 
 # Wrangler local development
-.wrangler/ 
+.wrangler/
+.dev.vars*

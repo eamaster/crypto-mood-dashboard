@@ -1,0 +1,240 @@
+// @vitest-environment node
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { Miniflare } from "miniflare";
+import { build } from "esbuild";
+import { settings } from "../src/config/constants";
+import { forecast, valid } from "../src/worker/reasoning";
+
+let mf, db, cookie, code;
+const origin = "https://dashboard.test";
+const call = (path, body, identity = cookie) =>
+  mf.dispatchFetch(origin + path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: identity || "",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+beforeAll(async () => {
+  const bundle = await build({
+    entryPoints: ["src/worker/index.js"],
+    bundle: true,
+    format: "esm",
+    write: false,
+  });
+  mf = new Miniflare({
+    modules: true,
+    script: bundle.outputFiles[0].text,
+    compatibilityDate: "2025-10-01",
+    kvNamespaces: ["RATE_LIMIT_KV"],
+    d1Databases: ["DB"],
+    outboundService: async (req) => {
+      const u = new URL(req.url);
+      if (u.pathname.endsWith("/stats"))
+        return Response.json({ last: "100", open: "80" });
+      const step = Number(u.searchParams.get("interval")) * 60,
+        end = Math.floor(Date.now() / 1000 / step) * step;
+      const rows = Array.from({ length: 300 }, (_, i) => [
+        end - (300 - i) * step,
+        101,
+        102,
+        100,
+        101,
+      ]);
+      return Response.json({ result: { PAIR: rows } });
+    },
+  });
+  db = await mf.getD1Database("DB");
+  const migration = await readFile(
+    "migrations/0001_guest_workspace.sql",
+    "utf8",
+  );
+  const statements = migration.match(
+    /CREATE TRIGGER[\s\S]+?\nEND;|CREATE [\s\S]+?;/g,
+  );
+  await db.batch(statements.map((s) => db.prepare(s)));
+}, 30000);
+afterAll(async () => await mf?.dispose());
+it("shares one snapshot and serves legacy public routes", async () => {
+  const s = await (await call("/api/market")).json();
+  expect(s.ta.rsi).toBe(50);
+  expect(s.ta.sma50).toBe(101);
+  for (const path of ["/api/ta", "/api/ai/predict"])
+    expect((await (await call(path)).json()).ta).toEqual(s.ta);
+  for (const path of [
+    "/coins",
+    "/price",
+    "/ohlc",
+    "/history",
+    "/news",
+    "/api/sentiment-summary",
+  ])
+    expect((await call(path)).status).toBe(200);
+  for (const path of [
+    "/ai-analysis",
+    "/ai-analysis-enhanced",
+    "/ai-explain",
+    "/sentiment",
+  ])
+    expect((await call(path, { headlines: ["Bitcoin gains"] })).status).toBe(
+      200,
+    );
+  expect((await call("/api/market?coin=unknown")).status).toBe(400);
+  expect((await call("/api/missing")).status).toBe(404);
+  expect((await call("/admin/purge-legacy-cache", {})).status).toBe(403);
+});
+it("binds guest sessions to the issuing origin and deduplicates daily rewards", async () => {
+  const res = await call("/api/guest/start", {});
+  expect(res.status).toBe(200);
+  const header = res.headers.get("set-cookie");
+  expect(header).toContain("Secure; HttpOnly; SameSite=Lax");
+  cookie = header.split(";")[0];
+  code = (await res.json()).recovery;
+  for (let i = 0; i < 2; i++) await call("/api/points/checkin", {});
+  const state = await (await call("/api/guest/me")).json();
+  expect(state.cash).toBe(settings.startingCash);
+  expect(state.points).toBe(settings.points.checkin);
+  expect(state.streak).toBe(1);
+  expect(
+    (
+      await mf.dispatchFetch(origin + "/api/guest/start", {
+        method: "POST",
+        headers: { Origin: "https://unrelated.test" },
+      })
+    ).status,
+  ).toBe(403);
+});
+it("books idempotent orders, enforces available balances, and settles average cost", async () => {
+  const trade = {
+    coin: "bitcoin",
+    side: "buy",
+    quantity: 2,
+    key: crypto.randomUUID(),
+  };
+  for (let i = 0; i < 2; i++)
+    expect((await call("/api/portfolio/trade", trade)).status).toBe(200);
+  expect(
+    (
+      await call("/api/portfolio/trade", {
+        ...trade,
+        quantity: 10000,
+        key: crypto.randomUUID(),
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await call("/api/portfolio/trade", {
+        ...trade,
+        side: "sell",
+        quantity: 3,
+        key: crypto.randomUUID(),
+      })
+    ).status,
+  ).toBe(409);
+  const kv = await mf.getKVNamespace("RATE_LIMIT_KV");
+  await kv.put(
+    "quote:2:bitcoin",
+    JSON.stringify({ price: 120, timestampMs: Date.now() }),
+  );
+  expect(
+    (
+      await call("/api/portfolio/trade", {
+        ...trade,
+        side: "sell",
+        quantity: 1,
+        key: crypto.randomUUID(),
+      })
+    ).status,
+  ).toBe(200);
+  const state = await (await call("/api/portfolio")).json();
+  expect(state.equity).toBe(10040);
+  expect(state.cash).toBe(9920);
+  expect(state.realized).toBe(20);
+  expect(state.unrealized).toBe(20);
+  expect(state.history).toHaveLength(2);
+  await call("/api/points/checkin", {});
+});
+it("confirms patterns once, resolves due predictions and evaluates price and RSI alerts", async () => {
+  const snap = await (await call("/api/ta")).json();
+  const pattern = { pattern: "Doji", time: snap.candles.at(-1).time };
+  for (let i = 0; i < 2; i++)
+    expect((await call("/api/points/pattern", pattern)).status).toBe(200);
+  expect(
+    (await call("/api/points/predict", { direction: "DOWN", hours: 1 })).status,
+  ).toBe(200);
+  expect(
+    (await call("/api/points/predict", { direction: "UP", hours: 1 })).status,
+  ).toBe(409);
+  for (const [metric, target] of [
+    ["price", 121],
+    ["rsi", 51],
+  ])
+    expect(
+      (await call("/api/alerts/create", { metric, target, op: "<" })).status,
+    ).toBe(200);
+  await db
+    .prepare("UPDATE predictions SET due=?")
+    .bind(Math.floor(Date.now() / 900000) * 900000)
+    .run();
+  const worker = await mf.getWorker();
+  await worker.scheduled({ scheduledTime: Date.now() });
+  const state = await (await call("/api/points")).json();
+  expect(state.predictions[0].result).toBe("DOWN");
+  expect(state.alerts.every((a) => a.triggered)).toBe(true);
+  expect(state.points).toBe(
+    Object.values(settings.points).reduce((a, b) => a + b, 0) -
+      settings.points.beatAI,
+  );
+  await call("/api/alerts/delete", { id: state.alerts[0].id });
+  expect((await (await call("/api/alerts")).json()).alerts).toHaveLength(1);
+});
+it("rotates credentials on recovery and enforces cached blocks", async () => {
+  const res = await call("/api/guest/restore", { code }, "");
+  expect(res.status).toBe(200);
+  expect(res.headers.get("set-cookie")).not.toContain(cookie);
+  expect((await call("/api/portfolio")).status).toBe(401);
+  const kv = await mf.getKVNamespace("RATE_LIMIT_KV");
+  await db.prepare("UPDATE request_windows SET requests=120").run();
+  expect((await call("/api/market")).status).toBe(429);
+  expect((await kv.list({ prefix: "requests:" })).keys.length).toBeGreaterThan(
+    0,
+  );
+  expect((await call("/api/market")).status).toBe(429);
+});
+it("validates grounded AI output, uses the fallback, and caches its response", async () => {
+  const values = new Map(),
+    calls = [],
+    levels = { support: 3, resistance: 8 };
+  const value = {
+    sentiment: "NEUTRAL",
+    confidence: 55,
+    keyLevels: levels,
+    patternOutlook: "Range",
+    riskWarning: "Volatile",
+    rationale: ["a", "b", "c"],
+  };
+  const env = {
+    RATE_LIMIT_KV: {
+      get: (k) => values.get(k),
+      put: (k, v) => values.set(k, JSON.parse(v)),
+    },
+    AI: {
+      run: async (model) => {
+        calls.push(model);
+        return { response: calls.length === 1 ? {} : value };
+      },
+    },
+  };
+  for (let i = 0; i < 2; i++)
+    expect(await forecast(env, "bitcoin", "7D", { levels, time: 100 })).toEqual(
+      value,
+    );
+  expect(calls).toEqual([settings.primary, settings.fallback]);
+  expect(
+    valid({ ...value, keyLevels: { ...levels, support: 4 } }, levels),
+  ).toBe(false);
+});

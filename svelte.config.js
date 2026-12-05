@@ -13,7 +13,7 @@ const config = {
 		}),
 		// Add base path for deployment at subdirectory
 		paths: {
-			base: '/crypto-mood-dashboard'
+			base: process.env.PAGES_BUILD ? '/crypto-mood-dashboard' : ''
 		}
 	}
 };
