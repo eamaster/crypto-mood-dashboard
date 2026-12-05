@@ -98,7 +98,7 @@
           ? {}
           : {
               x: {
-                ticks: { color: ink, maxTicksLimit: 6 },
+                ticks: { color: ink, maxTicksLimit: 6, maxRotation: 0, autoSkipPadding: 12 },
                 grid: { display: false },
               },
               price: {

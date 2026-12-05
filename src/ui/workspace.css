@@ -92,9 +92,13 @@ body.dark-theme {
   font-weight: 750;
   white-space: nowrap;
 }
-.wordmark span {
-  font-size: 1.4rem;
+.wordmark,
+.account-controls {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
 }
+.menu-toggle { display: none; }
 .workspace {
   max-width: 1360px;
   margin: auto;
@@ -236,18 +240,23 @@ body.dark-theme {
   .kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .terminal-bar nav {
-    order: 5;
-    flex-basis: 100%;
-    overflow: auto;
-    flex-wrap: nowrap;
-  }
-  .terminal-bar nav a {
-    white-space: nowrap;
-  }
   .terminal-bar {
     position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "brand menu theme" "account account account" "nav nav nav";
+    gap: .4rem;
   }
+  .wordmark { grid-area: brand; }
+  .menu-toggle { display: block; grid-area: menu; }
+  .theme-toggle { grid-area: theme; }
+  .account-controls { grid-area: account; }
+  .account-controls > * { flex: 1 1 auto; text-align: center; min-width: 0; }
+  .terminal-bar .feed { display: none; }
+  .terminal-bar nav { grid-area: nav; display: none; }
+  .terminal-bar nav.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+  .terminal-bar :is(button, select, .pill, nav a) { min-height: 44px; }
+
 }
 @media (prefers-reduced-motion: reduce) {
   .skeleton {
@@ -380,17 +389,24 @@ body.dark-theme {
   .kpis strong {
     font-size: 1.35rem;
   }
-  .plot-controls {
+  .workspace .segments {
+    display: grid;
     width: 100%;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
   }
-  .plot-controls button {
-    flex: 1;
-    padding: 0.35rem;
+  .workspace .plot-controls,
+  .workspace .actions {
+    display: grid;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .terminal-bar nav {
-    justify-content: space-between;
+  .workspace .actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .actions :is(a, button, select, input), .workspace .segments button {
+    min-height: 44px;
+    min-width: 0;
   }
-  .terminal-bar nav a {
-    padding: 0.4rem;
-  }
+  .actions a { text-align: center; align-content: center; }
+  .actions label { min-width: 0; }
+  .page-heading { gap: .25rem; }
 }

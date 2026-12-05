@@ -17,6 +17,7 @@
     money,
     restoreSelection,
   } from "../ui/state";
+  let menuOpen = false;
   let dark = true,
     restore = "",
     showRestore = false,
@@ -69,12 +70,14 @@
   <a class="wordmark" href={base + "/"}
     ><img src={base + "/icon-192.png"} width="24" height="24" alt="" /> Crypto Mood</a
   >
-  <nav aria-label="Workspace">
+  <button class="menu-toggle" aria-expanded={menuOpen} aria-controls="workspace-nav" on:click={() => menuOpen = !menuOpen}>Menu</button>
+  <nav id="workspace-nav" aria-label="Workspace" class:open={menuOpen}>
     {#each links as link}<a
         aria-current={$page.url.pathname.replace(/\/$/, "") ===
         (base + link[1]).replace(/\/$/, "")
           ? "page"
           : undefined}
+        on:click={() => menuOpen = false}
         href={base + link[1]}>{link[0]}</a
       >{/each}
   </nav>
@@ -83,6 +86,7 @@
         $market.price.timestampMs,
       ).toLocaleTimeString()}</small
     >{/if}
+  <div class="account-controls">
   <select aria-label="Cryptocurrency" bind:value={$coin}
     >{#each Object.values(SUPPORTED_COINS) as c}<option value={c.id}
         >{c.symbol}</option
@@ -93,7 +97,8 @@
     >{:else}<button disabled={working} on:click={() => login()}
       >Start as Guest</button
     ><button on:click={() => (showRestore = !showRestore)}>Restore</button>{/if}
-  <button aria-label="Toggle color theme" on:click={toggle}
+  </div>
+  <button class="theme-toggle" aria-label="Toggle color theme" on:click={toggle}
     >{dark ? "☀" : "☾"}</button
   >
 </header>
