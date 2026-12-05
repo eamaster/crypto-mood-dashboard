@@ -19,20 +19,21 @@
     "@sveltejs/vite-plugin-svelte": "^3.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/svelte": "^5.2.8",
+    "esbuild": "0.21.5",
     "jsdom": "^26.1.0",
+    "miniflare": "4.20251011.1",
     "svelte": "^4.0.0",
     "svelte-check": "^4.0.0",
+    "typescript": "5.8.3",
     "vite": "^5.0.0",
     "vitest": "^3.2.4",
-    "wrangler": "^4.45.0",
-    "esbuild": "0.21.5",
-    "miniflare": "4.20251011.1",
-    "typescript": "5.8.3"
+    "wrangler": "4.171.0"
   },
   "dependencies": {
     "chart.js": "^4.5.0",
     "chartjs-adapter-date-fns": "^3.0.0",
-    "date-fns": "^2.30.0"
+    "date-fns": "^2.30.0",
+    "fast-xml-parser": "^5.12.1"
   },
   "type": "module"
 }

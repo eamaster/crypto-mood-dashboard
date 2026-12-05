@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { experimental_readRawConfig } from "wrangler";
 import { marketPath, productionOrigin } from "../src/config/deployment.js";
 
 const require = createRequire(import.meta.url);
-const cli = require.resolve("wrangler/bin/wrangler.js");
+const manifest = require.resolve("wrangler/package.json");
+const cli = resolve(dirname(manifest), require(manifest).bin.wrangler);
 function wrangler(args, capture = false) {
   return execFileSync(process.execPath, [cli, ...args], {
     encoding: "utf8",
@@ -46,7 +47,7 @@ try {
 const url = new URL(marketPath("bitcoin", "7D"), productionOrigin);
 for (let attempt = 1; ; attempt++) {
   try {
-    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(50000) });
     if (!response.ok) throw new Error("Market API returned HTTP " + response.status);
     const data = await response.json();
     if (data.coin !== "bitcoin" || data.frame !== "7D" || !(data.price?.price > 0) ||

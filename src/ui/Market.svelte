@@ -41,22 +41,26 @@
   </div>
 </div>
 {#if $issue}<section class="surface" role="status">
-    {$issue} <button on:click={() => refresh()}>Retry</button>
+    {$issue}
+    {#if $market}Showing the last successful snapshot.{/if}
+    <button on:click={() => refresh()}>Retry</button>
   </section>
-{:else if !$market}<div class="surface skeleton" role="status">
+{/if}
+{#if !$market && !$issue}<div class="surface skeleton" role="status">
     Loading market observations…
   </div>
-{:else}
+{:else if $market}
   {@const s = $market}
   <div class="kpis">
     <article>
       <small>Exchange price</small><strong>{money(s.price.price)}</strong><span
-        >{pct(s.price.change24h)} · 24h</span
+        class:loss={s.price.change24h < 0}
+        class:gain={s.price.change24h > 0}>{pct(s.price.change24h)} · 24h</span
       ><small
         >Updated {new Date(s.price.timestampMs).toLocaleTimeString()}</small
       >
     </article>
-    <article>
+    <article data-tone={s.signal.label.toLowerCase()}>
       <small>Consensus</small><strong>{s.signal.label}</strong><span
         >Weighted evidence</span
       >
@@ -77,7 +81,7 @@
         <h2>Price &amp; sentiment</h2>
         <span>{$busy ? "Refreshing" : s.source} · UTC</span>
       </div>
-      <Chart data={s} />
+      <Chart data={s} {technical} />
       <div class="actions">
         <a class="primary" href={base + "/portfolio"}>Paper trade ↗</a><a
           href="#quest">Predict &amp; earn points ↓</a
@@ -88,6 +92,14 @@
       <h2>Signal breakdown</h2>
       {#each Object.entries(s.signal.votes) as [key, v]}<div class="line">
           <span>{key}</span><b
+            class="vote"
+            data-tone={v === null
+              ? "missing"
+              : v > 0
+                ? "bullish"
+                : v < 0
+                  ? "bearish"
+                  : "neutral"}
             >{v === null
               ? "Unavailable"
               : v > 0
@@ -109,14 +121,18 @@
           <span>{row[0]}</span><b>{money(row[1])}</b>
         </div>{/each}
     </section>
-    <section class="surface">
+    <section class="surface outlook">
       <h2>Workers AI outlook</h2>
       {#if s.ai}<p>{s.ai.patternOutlook}</p>
         <ul>
           {#each s.ai.rationale as reason}<li>{reason}</li>{/each}
         </ul>
         <small>{s.ai.riskWarning}</small>{:else}<p>
-          AI outlook unavailable. The consensus uses the available observations.
+          Model response unavailable. The latest close is {money(
+            s.candles.at(-1).close,
+          )}. The 20-candle range is {money(s.levels.support)} to {money(
+            s.levels.resistance,
+          )}. These levels come from exchange candles.
         </p>{/if}
     </section>
   </div>
@@ -127,7 +143,11 @@
   <section class="surface">
     <h2>Recent headlines</h2>
     {#each s.articles as article}<p>
-        <a href={article.url} rel="noreferrer">{article.title}</a>
+        <small
+          >{article.source} · {new Date(
+            article.publishedAt,
+          ).toLocaleDateString()}</small
+        ><br /><a href={article.url} rel="noreferrer">{article.title}</a>
       </p>{:else}<p>Headlines unavailable.</p>{/each}
   </section>
 {/if}
