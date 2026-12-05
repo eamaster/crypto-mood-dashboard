@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { build } from "esbuild";
 import { settings } from "../src/config/constants";
+import { maxBuyQuantity, orderCents, unitsPerCoin } from "../src/core/orders";
 import { forecast, valid } from "../src/worker/reasoning";
 
 let mf, db, cookie, code;
@@ -111,6 +112,21 @@ it("binds guest sessions to the issuing origin and deduplicates daily rewards", 
       })
     ).status,
   ).toBe(403);
+});
+it("fits a fractional buy within the cash balance at the quoted execution price", async () => {
+  const session = await call("/api/guest/start", {}, "");
+  const identity = session.headers.get("set-cookie").split(";")[0];
+  const { price } = await (await call("/price?coin=ethereum")).json();
+  const max = maxBuyQuantity(settings.startingCash, price);
+  const order = { coin: "ethereum", key: crypto.randomUUID(), side: "buy", quantity: max + 1 / unitsPerCoin };
+  const tooLarge = await call("/api/portfolio/trade", order, identity);
+  expect(tooLarge.status).toBe(409);
+  expect((await tooLarge.json()).error).toContain("available cash");
+  order.quantity = max;
+  expect((await call("/api/portfolio/trade", order, identity)).status).toBe(200);
+  const wallet = await (await call("/api/portfolio", undefined, identity)).json();
+  expect(wallet.cash).toBe(settings.startingCash - orderCents("buy", max, price) / 100);
+  expect(wallet.holdings[0].quantity).toBe(max);
 });
 it("books idempotent orders, enforces available balances, and settles average cost", async () => {
   const trade = {

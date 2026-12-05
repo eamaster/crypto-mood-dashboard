@@ -1,6 +1,8 @@
 <script>
-  import { guest, frame, coin, notice, loadGuest, api, start } from "./state";
-  import { settings } from "../config/constants";
+  import { guest, frame, coin, notice, money, loadGuest, api, start } from "./state";
+  import { onMount } from "svelte";
+  import { maxBuyQuantity, orderCents, unitsPerCoin } from "../core/orders";
+  import { SUPPORTED_COINS, settings } from "../config/constants";
   export let mode,
     snapshot = null;
   let side = "buy",
@@ -12,22 +14,57 @@
     hours = 1,
     working = false,
     orderKey = "";
+  let mounted = false, tick = null, quoteError = "", tradeMessage = "", quoteRequest = 0;
+  onMount(() => {
+    mounted = true;
+    const timer = setInterval(() => {
+      if (mode === "trade") loadQuote($coin);
+    }, settings.marketTTL * 1000);
+    return () => { clearInterval(timer); quoteRequest++; };
+  });
+  async function loadQuote(id) {
+    const request = ++quoteRequest;
+    if (tick?.coin !== id) tick = null;
+    quoteError = "";
+    try {
+      const next = await api("/price?coin=" + encodeURIComponent(id));
+      if (request === quoteRequest) tick = next;
+    } catch (e) {
+      if (request === quoteRequest) { quoteError = e.message; tick = null; }
+    }
+  }
+  $: if (mounted && mode === "trade") loadQuote($coin);
+  $: cash = $guest?.cash ?? settings.startingCash;
+  $: held = $guest?.holdings.find((p) => p.coin === $coin)?.quantity ?? 0;
+  $: limit = side === "buy" ? maxBuyQuantity(cash, tick?.price) : held;
+  $: amount = tick && quantity > 0 ? orderCents(side, quantity, tick.price) : null;
+  $: problem = quantity > limit && tick
+    ? (side === "buy" ? "This buy exceeds your available cash." : "This sell exceeds your holdings.")
+    : amount === 0 ? "Order must be worth at least one cent." : "";
   async function send(path, fields) {
+    if (working) return;
+    const order = { coin: $coin, frame: $frame, ...fields };
     working = true;
     try {
       if (!$guest) await start();
       if (!$guest) return;
-      await api("/api/" + path, { coin: $coin, frame: $frame, ...fields });
+      await api("/api/" + path, order);
       orderKey = "";
       await loadGuest();
-      notice.set("Saved.");
+      if (mode === "trade") { quantity = undefined; tradeMessage = "Paper order filled."; }
+      else notice.set("Saved.");
     } catch (e) {
-      notice.set(e.message);
+      if (mode === "trade") {
+        tradeMessage = e.message;
+        if (e.status === 409) await Promise.all([loadGuest(), loadQuote($coin)]);
+      } else notice.set(e.message);
     } finally {
       working = false;
     }
   }
   function trade() {
+    if (!tick || problem || !(quantity > 0)) return;
+    tradeMessage = "";
     orderKey ||= crypto.randomUUID();
     return send("portfolio/trade", { side, quantity, key: orderKey });
   }
@@ -48,12 +85,18 @@
       >Quantity · {$coin}<input
         type="number"
         bind:value={quantity}
-        min="0.00000001"
-        step="any"
+        min={1 / unitsPerCoin}
+        step={1 / unitsPerCoin}
         required
       /></label
-    ><button class="primary" disabled={working}>Place paper order</button>
+    ><button type="button" disabled={working || !tick || !limit} on:click={() => quantity = limit}>Use maximum</button>
+    <button class="primary" disabled={working || !tick || !(quantity > 0) || !!problem}>Place paper order</button>
   </form>
+  <p>{side === "buy" ? "Available cash: " + money(cash) : "Available holdings: " + held + " " + SUPPORTED_COINS[$coin].symbol}
+    {#if tick} · Maximum {limit} {SUPPORTED_COINS[$coin].symbol} at {money(tick.price)} per coin{/if}</p>
+  {#if amount !== null}<p>Estimated {side === "buy" ? "cost" : "proceeds"}: {money(amount / 100)}</p>{/if}
+  {#if quoteError}<p>{quoteError} <button on:click={() => loadQuote($coin)}>Retry quote</button></p>{/if}
+  <p role="status">{problem || tradeMessage}</p>
 {:else if mode === "alert"}<form
     class="actions"
     on:submit|preventDefault={() =>

@@ -1,7 +1,55 @@
 # Crypto Mood Dashboard
 
-A SvelteKit market dashboard and Cloudflare Worker for paper trading and pattern practice. The dashboard and technical analysis page read the same exchange candles, Wilder RSI, moving averages, Bollinger bands, patterns and weighted signal. News and Workers AI are optional inputs. The portfolio uses virtual USDT with a USD parity assumption.
+Follow crypto markets, compare technical signals with news and AI, and practice trading with a virtual portfolio. Open the [full dashboard](https://crypto-mood-dashboard-production.smah0085.workers.dev/) for guest features or the [public market dashboard](https://hesam.me/crypto-mood-dashboard/) on GitHub Pages.
 
-The Worker serves the app and its cookie-authenticated API from one origin. The GitHub Pages build remains available for public market views and opens the Worker for guest actions.
+## Using the dashboard
 
-See [deployment](DEPLOYMENT.md) for setup and [development](DEVELOPER.md) for architecture and verification.
+- **Market and technical analysis.** Select a coin and a 24-hour, 7-day or 30-day window. Charts use completed 15-minute, hourly or daily exchange candles respectively, with extra history for Wilder RSI(14), SMA(20/50) and Bollinger Bands(20, 2). The current quote can differ from the last candle close. News scores appear only in intervals with observed headlines.
+- **Consensus.** Inspect contributions from trend, momentum, candle patterns, news and Workers AI. Missing inputs are excluded from the weighted signal. NewsAPI can be supplemented by publisher and search RSS feeds. Model output is validated, and price levels are computed from exchange candles.
+- **Paper trading.** Start a guest session and save its recovery code. The starting balance is 10,000 virtual USDT, with USD exchange quotes valued at parity. Enter a quantity in coins. The form shows estimated cost or proceeds, the available balance, and a **Use maximum** control. The Worker checks the execution quote and available funds or holdings when it books an order. The portfolio shows cash, average-cost P&L, allocation and trade history.
+- **Predictions and alerts.** Record a direction, confirm a detected pattern or set price and RSI thresholds. The five-minute Worker schedule checks alerts and eligible predictions. Predictions use the first qualifying quarter-hour close, with ties and unavailable observations handled separately. Open the app for in-app alert notifications. The leaderboard uses anonymous guest identifiers.
+
+## Install and use offline
+
+Open the full dashboard over HTTPS. Choose **Install app** in a compatible desktop or Android browser, or **Share → Add to Home Screen** in Safari on iPhone. The app opens in a standalone window. GitHub Pages installs under its own project path and opens the Worker for guest actions.
+
+After the first online visit completes, reopening the app offline shows a reconnect screen. Live prices, portfolio access and order submission require connectivity. The service worker caches public application assets only. Guest credentials, portfolio responses and pending trades stay out of its cache.
+
+## Development
+
+Use the Node version in [.node-version](.node-version). From the repository root:
+
+```sh
+npm ci
+npm run check
+npm test -- --run
+npm run build
+npx wrangler d1 migrations apply DB --local
+npx wrangler dev
+```
+
+Open the local address printed by Wrangler for the built frontend and API together. Rebuild after frontend edits. Use `npm run dev` for the Vite frontend development server. To check the Pages build on a POSIX shell, run `PAGES_BUILD=1 npm run build`. Build again without that variable before previewing the Worker. The built app registers its service worker over HTTPS or localhost.
+
+| Location | Responsibility |
+| --- | --- |
+| `src/config/` | Supported markets, timeframes, reward rules, model defaults, cache durations and deployment URLs |
+| `src/core/` | Technical indicators, patterns, consensus, order sizing and rounding |
+| `src/worker/` | Request validation, Kraken/Coinbase data, news, AI forecasts, guest sessions, portfolios and scheduled processing |
+| `src/ui/` and `src/routes/` | Shared chart, guest controls, application state and SvelteKit pages |
+| `src/service-worker.js` and `static/` | Versioned public asset cache, install manifest, icons and offline screen |
+| `migrations/` | D1 schema, trade ledger and transaction triggers |
+
+`/api/market`, `/api/ta` and `/api/ai/predict` share the market snapshot. Guest, portfolio, points and alerts use their matching `/api/` routes on the Worker origin. Cash and cost basis are stored in cents, and coin quantities use eight decimal places. Each order has an idempotency key. D1 applies the trade and balance changes in one transaction. Recovery rotates the guest session.
+
+## Cloudflare deployment and releases
+
+The [Wrangler configuration](wrangler.toml) defines the deployment account and Worker, the five-minute schedule, logs, traces and three bindings. `DB` stores guest and trading data. `RATE_LIMIT_KV` caches market responses and blocked rate-limit windows. `AI` runs forecasts. An optional `NEWSAPI_KEY` belongs in Worker secrets or a local `.dev.vars` file. See the [security policy](SECURITY.md) for handling exposed credentials.
+
+For GitHub Actions, set the repository secret `CLOUDFLARE_API_TOKEN` with access to deploy the configured Worker and discover, create and migrate D1 in its account. Set the Pages publishing source to GitHub Actions. The [deployment workflow](.github/workflows/deploy.yml) checks the app, builds Worker assets, resolves or creates D1 by its configured name, applies migrations, deploys and verifies a live market snapshot before publishing Pages. To run the Worker release from a signed-in development machine:
+
+```sh
+npx wrangler login
+npm run release:worker
+```
+
+For a versioned release, update the package version and lockfile together with `npm version <version> --no-git-tag-version`. Merge the change into main. After both deployments succeed, the workflow publishes a GitHub Release tagged at the deployed commit. [Releases](https://github.com/eamaster/crypto-mood-dashboard/releases) · [Workflow runs](https://github.com/eamaster/crypto-mood-dashboard/actions)

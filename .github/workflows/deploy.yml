@@ -17,15 +17,26 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: '.node-version'
           cache: 'npm'
+
+      - name: Identify version bump
+        id: version
+        run: |
+          current=$(node -p 'require("./package.json").version')
+          previous=$(git show HEAD^:package.json | jq -r .version)
+          if [ "$current" != "$previous" ]; then echo "tag=v$current" >> "$GITHUB_OUTPUT"; fi
 
       - name: Install dependencies
         run: npm ci
@@ -68,4 +79,21 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5 
+        uses: actions/deploy-pages@v5
+
+  release:
+    if: needs.build.outputs.release_tag != ''
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish verified version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.release_tag }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi

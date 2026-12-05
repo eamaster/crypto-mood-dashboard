@@ -2,7 +2,7 @@ import { settings, frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, quote, snapshot, series } from "./market";
 import { indicators } from "../core/analysis";
 
-const unitsPerCoin = 100_000_000;
+import { unitsPerCoin, orderCents } from "../core/orders";
 const uuid = () => crypto.randomUUID();
 const hash = async (value) =>
   Array.from(
@@ -131,9 +131,7 @@ export async function account(request, env, path, body, coin, frame) {
       return { booked: true };
     }
     const { price } = await quote(env, coin),
-      amount = (side === "buy" ? Math.ceil : Math.floor)(
-        quantity * price * 100,
-      );
+      amount = orderCents(side, quantity, price);
     if (!Number.isSafeInteger(amount) || amount <= 0)
       throw new Fault(400, "Order must be worth at least one cent.");
     // Cost basis is read inside the write transaction. CHECK constraints roll back oversells and overdrafts.
@@ -161,7 +159,9 @@ export async function account(request, env, path, body, coin, frame) {
       ]);
     } catch (error) {
       if (/CHECK constraint/i.test(String(error)))
-        throw new Fault(409, "Insufficient cash or holdings.");
+        throw new Fault(409, side === "buy"
+          ? "This buy exceeds your available cash at the execution price. Reduce the quantity."
+          : "This sell exceeds your available holdings. Reduce the quantity.");
       throw error;
     }
     return { booked: true };
