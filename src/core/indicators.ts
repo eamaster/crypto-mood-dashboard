@@ -10,7 +10,14 @@
  * @returns SMA value or null if insufficient data
  */
 export function sma(values: number[], period: number): number | null {
-  if (!Array.isArray(values) || values.length < period) return null;
+  if (
+    !Array.isArray(values) ||
+    values.length < period ||
+    !Number.isInteger(period) ||
+    period < 1 ||
+    !values.every(Number.isFinite)
+  )
+    return null;
   const start = values.length - period;
   let sum = 0;
   for (let i = start; i < values.length; i++) sum += values[i];
@@ -24,17 +31,31 @@ export function sma(values: number[], period: number): number | null {
  * @returns RSI value (0-100) or null if insufficient data
  */
 export function rsiWilder(values: number[], period = 14): number | null {
-  if (!Array.isArray(values) || values.length < period + 1) return null;
-  let gains = 0, losses = 0;
-  for (let i = values.length - period; i < values.length; i++) {
-    const change = values[i] - values[i - 1];
-    if (change >= 0) gains += change; else losses -= change;
+  if (
+    !Array.isArray(values) ||
+    !Number.isInteger(period) ||
+    period < 1 ||
+    values.length <= period ||
+    !values.every(Number.isFinite)
+  )
+    return null;
+  let avgGain = 0,
+    avgLoss = 0;
+  for (let i = 1; i < values.length; i++) {
+    const delta = values[i] - values[i - 1];
+    const gain = Math.max(delta, 0),
+      loss = Math.max(-delta, 0);
+    if (i <= period) {
+      avgGain += gain / period;
+      avgLoss += loss / period;
+    } else {
+      avgGain += (gain - avgGain) / period;
+      avgLoss += (loss - avgLoss) / period;
+    }
   }
-  let avgGain = gains / period;
-  let avgLoss = losses / period;
-  if (avgLoss === 0) return 100;
+  if (!avgLoss) return avgGain ? 100 : 50;
   const rs = avgGain / avgLoss;
-  return 100 - (100 / (1 + rs));
+  return 100 - 100 / (1 + rs);
 }
 
 /**
@@ -47,15 +68,23 @@ export function rsiWilder(values: number[], period = 14): number | null {
 export function bollinger(
   values: number[],
   period = 20,
-  k = 2
+  k = 2,
 ): {
   middle: number;
   upper: number;
   lower: number;
   zScore: number;
-  position: 'above' | 'inside' | 'below';
+  position: "above" | "inside" | "below";
 } | null {
-  if (!Array.isArray(values) || values.length < period) return null;
+  if (
+    !Array.isArray(values) ||
+    values.length < period ||
+    !Number.isInteger(period) ||
+    period < 1 ||
+    !values.every(Number.isFinite)
+  )
+    return null;
+  if (!Number.isFinite(k) || k < 0) return null;
   const m = sma(values, period);
   if (m === null) return null;
   const start = values.length - period;
@@ -69,7 +98,6 @@ export function bollinger(
   const lower = m - k * std;
   const last = values[values.length - 1];
   const zScore = std === 0 ? 0 : (last - m) / std;
-  const position = last > upper ? 'above' : (last < lower ? 'below' : 'inside');
+  const position = last > upper ? "above" : last < lower ? "below" : "inside";
   return { middle: m, upper, lower, zScore, position };
 }
-

@@ -1,6 +1,7 @@
+account_id = "767ce92674d0bd477eef696c995faf16"
 name = "crypto-mood-dashboard-production"
-compatibility_date = "2024-01-01"
-main = "worker/index.js"
+compatibility_date = "2025-10-01"
+main = "src/worker/index.js"
 
 # Environment variables
 vars = { ENVIRONMENT = "production" }
@@ -10,20 +11,25 @@ vars = { ENVIRONMENT = "production" }
 binding = "RATE_LIMIT_KV"
 id = "dbbe66243f7a4ecaa97f1e14a3ea2a19"
 
-# Secrets are managed via wrangler secret commands
-# To set secrets, use: wrangler secret put <SECRET_NAME>
-# Required secrets:
-# - COINCAP_API_KEY: Your CoinCap Pro API key for price/market data (500 rpm)
-# - COHERE_API_KEY: Your Cohere API key for AI processing
-# - NEWSAPI_KEY: Your NewsAPI.org API key for news data
-# - ADMIN_PURGE_TOKEN: Secret token for admin endpoints (e.g., cache purge)
-# - BLOCKCHAIR_KEY: Your Blockchair API key for blockchain data (optional)
-# - NEWSDATA_KEY: Your NewsData.io API key (optional, backup news source)
-#
-# Example setup commands:
-# wrangler secret put COINCAP_API_KEY
-# wrangler secret put COHERE_API_KEY
-# wrangler secret put NEWSAPI_KEY
-# wrangler secret put ADMIN_PURGE_TOKEN
-# wrangler secret put BLOCKCHAIR_KEY
-# wrangler secret put NEWSDATA_KEY 
+
+
+[assets]
+directory = "./build"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "crypto-mood-dashboard"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true
+[observability.traces]
+enabled = true
+[triggers]
+crons = ["*/5 * * * *"]

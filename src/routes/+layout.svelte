@@ -1,59 +1,124 @@
 <script>
-	import '../app.css';
-	import { onMount } from 'svelte';
-
-	let darkTheme = false;
-
-	onMount(() => {
-		// Check for saved theme preference or default to light mode
-		const savedTheme = localStorage.getItem('theme');
-		if (savedTheme) {
-			darkTheme = savedTheme === 'dark';
-		} else {
-			// Check system preference
-			darkTheme = window.matchMedia('(prefers-color-scheme: dark)').matches;
-		}
-		
-		// Apply theme
-		updateTheme();
-	});
-
-	function toggleTheme() {
-		darkTheme = !darkTheme;
-		updateTheme();
-		localStorage.setItem('theme', darkTheme ? 'dark' : 'light');
-	}
-
-	function updateTheme() {
-		if (darkTheme) {
-			document.body.classList.add('dark-theme');
-		} else {
-			document.body.classList.remove('dark-theme');
-		}
-	}
+  import "../ui/workspace.css";
+  import { onMount } from "svelte";
+  import { base } from "$app/paths";
+  import { page } from "$app/stores";
+  import { SUPPORTED_COINS } from "../config/constants";
+  import {
+    coin,
+    frame,
+    market,
+    guest,
+    notice,
+    recovery,
+    links,
+    start,
+    loadGuest,
+    money,
+    restoreSelection,
+  } from "../ui/state";
+  let dark = true,
+    restore = "",
+    showRestore = false,
+    working = false;
+  function theme() {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.body.classList.toggle("dark-theme", dark);
+  }
+  function toggle() {
+    dark = !dark;
+    theme();
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  }
+  async function login(code) {
+    working = true;
+    try {
+      await start(code);
+      showRestore = false;
+    } catch (e) {
+      notice.set(e.message);
+    } finally {
+      working = false;
+    }
+  }
+  onMount(() => {
+    dark = localStorage.getItem("theme") !== "light";
+    theme();
+    restoreSelection();
+    const a = coin.subscribe((v) => sessionStorage.setItem("coin", v)),
+      b = frame.subscribe((v) => sessionStorage.setItem("frame", v));
+    loadGuest()
+      .then(async () => {
+        if ($guest) {
+          const { api } = await import("../ui/state");
+          await api("/api/points/checkin", {});
+          await loadGuest();
+        }
+      })
+      .catch((e) => notice.set(e.message));
+    const timer = setInterval(loadGuest, 60000);
+    return () => {
+      a();
+      b();
+      clearInterval(timer);
+    };
+  });
 </script>
 
-<header>
-	<div class="header-content">
-		<h1><a href="https://hesam.me/crypto-mood-dashboard/" class="logo-link">📊 Crypto Mood Dashboard</a></h1>
-		<button class="theme-toggle" on:click={toggleTheme}>
-			{darkTheme ? '☀️' : '🌙'}
-		</button>
-	</div>
+<header class="terminal-bar">
+  <a class="wordmark" href={base + "/"}
+    ><span aria-hidden="true">▥</span> Crypto Mood</a
+  >
+  <nav aria-label="Workspace">
+    {#each links as link}<a
+        aria-current={$page.url.pathname.replace(/\/$/, "") ===
+        (base + link[1]).replace(/\/$/, "")
+          ? "page"
+          : undefined}
+        href={base + link[1]}>{link[0]}</a
+      >{/each}
+  </nav>
+  {#if $market}<small class="feed"
+      >● Updated {new Date(
+        $market.price.timestampMs,
+      ).toLocaleTimeString()}</small
+    >{/if}
+  <select aria-label="Cryptocurrency" bind:value={$coin}
+    >{#each Object.values(SUPPORTED_COINS) as c}<option value={c.id}
+        >{c.symbol}</option
+      >{/each}</select
+  >
+  {#if $guest}<a class="pill" href={base + "/portfolio"}
+      >{money($guest.cash)} · {$guest.points} pts</a
+    >{:else}<button disabled={working} on:click={() => login()}
+      >Start as Guest</button
+    ><button on:click={() => (showRestore = !showRestore)}>Restore</button>{/if}
+  <button aria-label="Toggle color theme" on:click={toggle}
+    >{dark ? "☀" : "☾"}</button
+  >
 </header>
-
-<main>
-	<slot />
-</main>
-
-<footer>
-	<p>
-		Data from <a href="https://pro.coincap.io/" target="_blank" rel="noopener">CoinCap</a> & 
-		<a href="https://newsapi.org/" target="_blank" rel="noopener">NewsAPI.org</a> • 
-		AI by Cohere • Built with Chart.js & Cloudflare Workers
-	</p>
-	<p>
-		<a href="modules">📦 View all modules</a> • 
-		<a href="technical-analysis">🔍 Technical Analysis</a>
-	</p>
-</footer> 
+{#if showRestore}<form
+    class="message"
+    on:submit|preventDefault={() => login(restore.trim())}
+  >
+    <label>Recovery code <input required bind:value={restore} /></label><button
+      >Restore guest</button
+    >
+  </form>{/if}
+{#if $recovery}<aside class="message">
+    Save your guest recovery code <code>{$recovery}</code>
+    <button
+      on:click={() =>
+        navigator.clipboard
+          .writeText($recovery)
+          .catch(() => notice.set("Select and copy the displayed code."))}
+      >Copy</button
+    > <button on:click={() => recovery.set("")}>Dismiss</button>
+  </aside>{/if}
+{#if $notice}<aside role="status" class="message">
+    {$notice} <button on:click={() => notice.set("")}>Dismiss</button>
+  </aside>{/if}
+<main class="workspace"><slot /></main>
+<footer class="terminal-foot">
+  Crypto Mood Dashboard · Simulated trading · Exchange quotes in USD
+</footer>
