@@ -1,5 +1,6 @@
 import { writable, get } from "svelte/store";
 import { WORKER_URL } from "../lib/config";
+import { marketPath } from "../config/deployment";
 import { base } from "$app/paths";
 import { frames, SUPPORTED_COINS } from "../config/constants";
 
@@ -47,24 +48,27 @@ export async function api(path, body) {
   return data;
 }
 let seq = 0,
-  selection = "";
-export async function refresh() {
+  selection = "",
+  missingRoute = false;
+export async function refresh({ automatic = false } = {}) {
+  if (automatic && (missingRoute || get(busy))) return;
   const id = ++seq,
-    key = new URLSearchParams({
-      coin: get(coin),
-      frame: get(frame),
-    }).toString();
+    key = marketPath(get(coin), get(frame));
   if (selection !== key) market.set(null);
   selection = key;
   busy.set(true);
   issue.set("");
   try {
-    const result = await api("/api/market?" + key);
-    if (id === seq) market.set(result);
+    const result = await api(key);
+    if (id === seq) {
+      missingRoute = false;
+      market.set(result);
+    }
   } catch (e) {
     if (id === seq) {
       market.set(null);
-      issue.set(e.message);
+      missingRoute = e.status === 404;
+      issue.set(missingRoute ? "The market API is unavailable. Retry after the Worker deployment completes." : e.message);
     }
   } finally {
     if (id === seq) busy.set(false);

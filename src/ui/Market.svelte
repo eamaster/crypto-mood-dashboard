@@ -19,7 +19,7 @@
   $: if (mounted && $coin && $frame) refresh();
   onMount(() => {
     mounted = true;
-    const timer = setInterval(refresh, 60000);
+    const timer = setInterval(() => refresh({ automatic: true }), 60000);
     return () => clearInterval(timer);
   });
 </script>
@@ -41,7 +41,7 @@
   </div>
 </div>
 {#if $issue}<section class="surface" role="status">
-    {$issue} <button on:click={refresh}>Retry</button>
+    {$issue} <button on:click={() => refresh()}>Retry</button>
   </section>
 {:else if !$market}<div class="surface skeleton" role="status">
     Loading market observations…

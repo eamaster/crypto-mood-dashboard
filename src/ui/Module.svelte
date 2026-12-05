@@ -1,4 +1,5 @@
 <script>
+  import { marketPath } from "../config/deployment";
   import { onMount } from "svelte";
   import { base } from "$app/paths";
   import { coin, api, money, pct } from "./state";
@@ -36,10 +37,16 @@
       } else if (mode === "price-fetcher")
         result = await api("/price?coin=" + asset);
       else if (mode === "coin-news") result = await api("/news?coin=" + asset);
-      else result = await api("/api/market?frame=7D&coin=" + asset);
+      else result = await api(marketPath(asset, "7D"));
       if (id === generation) data = result;
     } catch (e) {
-      if (id === generation) error = e.message;
+      if (id === generation) {
+        error = e.message;
+        if (e.status === 404) {
+          live = false;
+          clearInterval(timer);
+        }
+      }
     } finally {
       if (id === generation) loading = false;
     }
