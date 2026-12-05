@@ -73,7 +73,7 @@ export const settings = {
   newsTTL: 600,
   aiTTL: 600,
   primary: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-  fallback: "@cf/google/gemma-4-26b-a4b-it",
+  fallback: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   points: {
     checkin: 2,
     firstTrade: 10,
