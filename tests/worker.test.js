@@ -9,11 +9,12 @@ import { forecast, valid } from "../src/worker/reasoning";
 
 let mf, db, cookie, code;
 const origin = "https://dashboard.test";
-const call = (path, body, identity = cookie) =>
+const call = (path, body, identity = cookie, ip = "local") =>
   mf.dispatchFetch(origin + path, {
     method: body ? "POST" : "GET",
     headers: {
       Origin: origin,
+      "CF-Connecting-IP": ip,
       "Content-Type": "application/json",
       Cookie: identity || "",
     },
@@ -24,12 +25,14 @@ beforeAll(async () => {
     entryPoints: ["src/worker/index.js"],
     bundle: true,
     format: "esm",
+    external: ["node:*"],
     write: false,
   });
   mf = new Miniflare({
     modules: true,
     script: bundle.outputFiles[0].text,
     compatibilityDate: "2025-10-01",
+    compatibilityFlags: ["nodejs_compat"],
     kvNamespaces: ["RATE_LIMIT_KV"],
     d1Databases: ["DB"],
     outboundService: async (req) => {
@@ -58,6 +61,8 @@ beforeAll(async () => {
     /CREATE TRIGGER[\s\S]+?\nEND;|CREATE [\s\S]+?;/g,
   );
   await db.batch(statements.map((s) => db.prepare(s)));
+  const upgrade = await readFile("migrations/0002_accounts_chat.sql", "utf8");
+  await db.batch(upgrade.split(";").map(s => s.trim()).filter(Boolean).map(s => db.prepare(s)));
 }, 30000);
 afterAll(async () => await mf?.dispose());
 it("shares one snapshot and serves legacy public routes", async () => {
@@ -212,6 +217,51 @@ it("confirms patterns once, resolves due predictions and evaluates price and RSI
   );
   await call("/api/alerts/delete", { id: state.alerts[0].id });
   expect((await (await call("/api/alerts")).json()).alerts).toHaveLength(1);
+});
+const sessionCookie = (res) => res.headers.get("set-cookie")?.split(";")[0];
+it("keeps a traded portfolio across enrollment, login and one-time recovery", async () => {
+  const auth = (action, data, session = "", ip = "enrollment") =>
+    call("/api/guest/" + action, data, session, ip);
+  const start = await auth("start", {});
+  const first = sessionCookie(start);
+  const oldCode = (await start.json()).recovery;
+  await call("/api/portfolio/trade", {side:"buy", coin:"bitcoin", quantity:1, key:crypto.randomUUID()}, first);
+  const credentials = {username:"Chart_Reader",password:"a unique test passphrase"};
+  const saved = await auth("save", credentials, first);
+  expect(saved.status).toBe(200);
+  const code = (await saved.json()).recovery;
+  expect((await auth("restore",{code:oldCode})).status).toBe(403);
+  expect((await call("/api/chat",undefined,first)).status).toBe(401);
+  const login = await auth("login",credentials);
+  expect(login.status).toBe(200);
+  const snapshot = await (await call("/api/portfolio",undefined,sessionCookie(login))).json();
+  expect(snapshot.username).toBe("chart_reader");
+  expect(snapshot.history).toHaveLength(1);
+  const reset = await auth("restore",{code,password:"another unique passphrase"});
+  expect(reset.status).toBe(200);
+  expect((await reset.json()).recovery).not.toBe(code);
+  expect((await auth("restore",{code,password:"another unique passphrase"})).status).toBe(403);
+  expect((await call("/api/chat",undefined,sessionCookie(login))).status).toBe(401);
+  expect((await auth("login",credentials,"","returning")).status).toBe(401);
+  expect((await auth("logout",{},sessionCookie(reset))).status).toBe(200);
+  expect((await call("/api/chat",undefined,sessionCookie(reset))).status).toBe(401);
+});
+it("bounds repeated sign-in attempts across IPs for a single username", async () => {
+  for (let i=0;i<6;i++) {
+    const result=await call("/api/guest/login",{username:"missing",password:"attempt"},"","client-"+i);
+    expect(result.status).toBe(i<5 ? 401 : 429);
+  }
+});
+it("exchanges emoji between guests, handles retries and rejects rapid or anonymous posts", async () => {
+  const other=sessionCookie(await call("/api/guest/start",{},""));
+  const msg={text:"Hello 👋🏽 فارسی",key:crypto.randomUUID()};
+  expect((await call("/api/chat/send",msg,"")).status).toBe(401);
+  for(let i=0;i<2;i++) expect((await call("/api/chat/send",msg)).status).toBe(200);
+  const rows=await (await call("/api/chat",undefined,other)).json();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({mine:0,message:msg.text});
+  expect(Object.keys(rows[0]).sort()).toEqual(["alias","created","id","message","mine"]);
+  expect((await call("/api/chat/send",{...msg,key:crypto.randomUUID()})).status).toBe(429);
 });
 it("rotates credentials on recovery and enforces cached blocks", async () => {
   const res = await call("/api/guest/restore", { code }, "");

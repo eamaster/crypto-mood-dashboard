@@ -1,5 +1,6 @@
 <script>
   import { guest, frame, coin, notice, money, loadGuest, api, start } from "./state";
+  import { base } from "$app/paths";
   import { onMount } from "svelte";
   import { maxBuyQuantity, orderCents, unitsPerCoin } from "../core/orders";
   import { SUPPORTED_COINS, settings } from "../config/constants";
@@ -97,6 +98,7 @@
   {#if amount !== null}<p>Estimated {side === "buy" ? "cost" : "proceeds"}: {money(amount / 100)}</p>{/if}
   {#if quoteError}<p>{quoteError} <button on:click={() => loadQuote($coin)}>Retry quote</button></p>{/if}
   <p role="status">{problem || tradeMessage}</p>
+  {#if $guest?.history.length && !$guest.username}<a class="pill" href={base + "/account"}>Save my portfolio</a>{/if}
 {:else if mode === "alert"}<form
     class="actions"
     on:submit|preventDefault={() =>

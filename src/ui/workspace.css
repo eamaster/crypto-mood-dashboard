@@ -410,3 +410,16 @@ body.dark-theme {
   .actions label { min-width: 0; }
   .page-heading { gap: .25rem; }
 }
+
+.workspace > .community-panel { max-width: 46rem; margin-inline: auto; overflow-wrap: anywhere; }
+.community-form, .community-form label { display: grid; gap: .5rem; min-width: 0; }
+.community-form { margin: 1rem 0; }
+.community-form :is(input, textarea) { width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: .6rem; padding: .65rem; }
+.community-form textarea { resize: vertical; }
+.room-feed { max-height: 46vh; min-height: 8rem; overflow-y: auto; border-block: 1px solid var(--line); }
+.room-feed article { margin-block: .7rem; border-inline-start: 3px solid var(--blue); padding-inline: .75rem; }
+.room-feed .mine { border-color: var(--accent); }
+.room-feed p { white-space: pre-wrap; margin-block: .2rem; }
+.room-tools { display: flex; flex-wrap: wrap; gap: .3rem; }
+.community-panel button { min-height: 44px; }
+.room-tools button { min-width: 44px; }

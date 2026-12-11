@@ -3,6 +3,8 @@ import { Fault, news, quote, series, snapshot } from "./market";
 import { account, evaluate } from "./guest";
 import { analyzeSentimentWithKeywords } from "../core/headlines";
 
+import { countRequest, currentMinute } from "./request-window";
+
 const routes = new Map(
   Object.entries({
     GET: [
@@ -16,6 +18,7 @@ const routes = new Map(
       "/api/ta",
       "/api/ai/predict",
       "/api/guest/me",
+      "/api/chat",
       "/api/portfolio",
       "/api/points",
       "/api/alerts",
@@ -27,6 +30,10 @@ const routes = new Map(
       "/ai-analysis-enhanced",
       "/api/guest/start",
       "/api/guest/restore",
+      "/api/guest/save",
+      "/api/guest/login",
+      "/api/guest/logout",
+      "/api/chat/send",
       "/api/portfolio/trade",
       "/api/points/pattern",
       "/api/points/predict",
@@ -38,7 +45,7 @@ const routes = new Map(
   }).flatMap(([method, paths]) => paths.map((path) => [path, method])),
 );
 async function limit(request, env) {
-  const bucket = Math.floor(Date.now() / 60000);
+  const bucket = currentMinute();
   const key =
     "requests:" +
     bucket +
@@ -46,13 +53,8 @@ async function limit(request, env) {
     (request.headers.get("CF-Connecting-IP") || "local");
   if (await env.RATE_LIMIT_KV.get(key))
     throw new Fault(429, "Too many requests. Retry next minute.");
-  const row = await env.DB.prepare(
-    `INSERT INTO request_windows VALUES(?,?,1)
-    ON CONFLICT(minute,client) DO UPDATE SET requests=requests+1 RETURNING requests`,
-  )
-    .bind(request.headers.get("CF-Connecting-IP") || "local", bucket)
-    .first();
-  if (row.requests > 120) {
+  const count = await countRequest(env.DB, request.headers.get("CF-Connecting-IP") || "local", bucket);
+  if (count > 120) {
     await env.RATE_LIMIT_KV.put(key, "blocked", { expirationTtl: 60 });
     throw new Fault(429, "Too many requests. Retry next minute.");
   }
@@ -62,7 +64,7 @@ async function dispatch(request, env, url) {
   if (routes.get(path) !== request.method)
     throw new Fault(405, "Unsupported method.");
   await limit(request, env);
-  const privateRoute = /^\/api\/(guest|portfolio|alerts|points)(\/|$)/.test(
+  const privateRoute = /^\/api\/(chat|guest|portfolio|alerts|points)(\/|$)/.test(
     path,
   );
   if (
