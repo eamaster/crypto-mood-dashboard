@@ -3,17 +3,10 @@ import { Fault, quote, snapshot, series } from "./market";
 import { indicators } from "../core/analysis";
 
 import { unitsPerCoin, orderCents } from "../core/orders";
+import { hash, identity, sessionResult } from "./identity";
+import { room } from "./chat";
+import { community } from "../config/community";
 const uuid = () => crypto.randomUUID();
-const hash = async (value) =>
-  Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
-    ),
-    (n) => n.toString(16).padStart(2, "0"),
-  ).join("");
-const cookie = (value) => ({
-  "Set-Cookie": `__Host-mood=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000`,
-});
 const day = () => new Date().toISOString().slice(0, 10);
 const reward = (db, id, event, points) =>
   db
@@ -37,7 +30,7 @@ export async function account(request, env, path, body, coin, frame) {
   const guest =
     token &&
     (await q(
-      "SELECT id,streak FROM guests WHERE session=?",
+      "SELECT id,streak,username,session FROM guests WHERE session=?",
       await hash(token),
     ).first());
   if (path === "/api/guest/start" && !guest) {
@@ -54,23 +47,13 @@ export async function account(request, env, path, body, coin, frame) {
       ),
       q("INSERT INTO portfolios VALUES(?,?)", id, settings.startingCash * 100),
     ]);
-    return Response.json({ recovery }, { headers: cookie(session) });
+    return sessionResult({ recovery }, session);
   }
-  if (path === "/api/guest/restore") {
-    if (typeof body.code !== "string" || body.code.length !== 36)
-      throw new Fault(400, "Enter the recovery code.");
-    const session = uuid();
-    const r = await q(
-      "UPDATE guests SET session=? WHERE recovery=?",
-      await hash(session),
-      await hash(body.code),
-    ).run();
-    if (!r.meta.changes)
-      throw new Fault(403, "Recovery code was not recognized.");
-    return Response.json({ restored: true }, { headers: cookie(session) });
-  }
+  if (["/api/guest/restore","/api/guest/save","/api/guest/login","/api/guest/logout"].includes(path))
+    return identity(db, request, path, body, guest);
   if (!guest && path === "/api/guest/me") return null;
   if (!guest) throw new Fault(401, "Start a guest session first.");
+  if (path.startsWith("/api/chat")) return room(q, guest, body, request.method === "POST");
   const id = guest.id;
   if (path === "/api/guest/start") return { active: true };
   if (path === "/api/points/checkin") {
@@ -298,6 +281,8 @@ export async function account(request, env, path, body, coin, frame) {
   const cost = holdings.reduce((n, p) => n + p.cost, 0),
     unrealized = equity === null ? null : equity - wallet.cash / 100 - cost;
   return {
+    username: guest.username,
+    alias: id.slice(0, 8),
     cash: wallet.cash / 100,
     equity,
     unrealized,
@@ -323,6 +308,7 @@ export async function evaluate(env, now = Date.now()) {
     .prepare("DELETE FROM request_windows WHERE minute<?")
     .bind(Math.floor(now / 60000) - 1)
     .run();
+  await db.prepare("DELETE FROM chat_messages WHERE created<?").bind(now - community.retentionDays * 86400000).run();
   const pending = await all(
     db
       .prepare(

@@ -17,6 +17,7 @@ export const links = [
   ["Technical Analysis", "/technical-analysis"],
   ["Portfolio", "/portfolio"],
   ["Alerts", "/alerts"],
+  ["Chat", "/chat"],
   ["Modules", "/modules"],
 ];
 export const money = (value) =>
@@ -111,17 +112,14 @@ export async function loadGuest() {
     else notice.set(e.message);
   }
 }
-export async function start(code) {
+export async function start() {
   if (base) {
     location.assign(
       WORKER_URL + location.pathname.slice(base.length) + location.search,
     );
     return;
   }
-  const data = await api(
-    "/api/guest/" + (code ? "restore" : "start"),
-    code ? { code } : {},
-  );
+  const data = await api("/api/guest/start", {});
   if (data.recovery) recovery.set(data.recovery);
   await api("/api/points/checkin", {});
   await loadGuest();

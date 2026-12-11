@@ -19,8 +19,6 @@
   } from "../ui/state";
   let menuOpen = false;
   let dark = true,
-    restore = "",
-    showRestore = false,
     working = false;
   function theme() {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -31,11 +29,10 @@
     theme();
     localStorage.setItem("theme", dark ? "dark" : "light");
   }
-  async function login(code) {
+  async function login() {
     working = true;
     try {
-      await start(code);
-      showRestore = false;
+      await start();
     } catch (e) {
       notice.set(e.message);
     } finally {
@@ -94,22 +91,14 @@
   >
   {#if $guest}<a class="pill" href={base + "/portfolio"}
       >{money($guest.cash)} · {$guest.points} pts</a
-    >{:else}<button disabled={working} on:click={() => login()}
+    ><a class="pill" href={base + "/account"}>Account</a>{:else}<button disabled={working} on:click={() => login()}
       >Start as Guest</button
-    ><button on:click={() => (showRestore = !showRestore)}>Restore</button>{/if}
+    ><a class="pill" href={base + "/account"}>Sign in</a>{/if}
   </div>
   <button class="theme-toggle" aria-label="Toggle color theme" on:click={toggle}
     >{dark ? "☀" : "☾"}</button
   >
 </header>
-{#if showRestore}<form
-    class="message"
-    on:submit|preventDefault={() => login(restore.trim())}
-  >
-    <label>Recovery code <input required bind:value={restore} /></label><button
-      >Restore guest</button
-    >
-  </form>{/if}
 {#if $recovery}<aside class="message">
     Save your guest recovery code <code>{$recovery}</code>
     <button

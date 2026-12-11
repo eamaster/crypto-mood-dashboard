@@ -1,6 +1,7 @@
 account_id = "767ce92674d0bd477eef696c995faf16"
 name = "crypto-mood-dashboard-production"
 compatibility_date = "2025-10-01"
+compatibility_flags = ["nodejs_compat"]
 main = "src/worker/index.js"
 
 # Environment variables
