@@ -422,3 +422,52 @@ it("validates grounded AI output, uses the fallback, and caches its response", a
     valid({ ...value, keyLevels: { ...levels, support: 4 } }, levels),
   ).toBe(false);
 });
+
+it("books and replays cash buys and sells against the same paper ledger", async () => {
+  const user = sessionCookie(await call("/api/guest/start", {}, "", "cash"));
+  const trade = body => call("/api/portfolio/trade", body, user, "cash");
+  const buy = {coin:"bitcoin", side:"buy", cashCents:12345, key:crypto.randomUUID()};
+  const response = await trade(buy);
+  expect(response.status).toBe(200);
+  const fill = await response.json();
+  expect(fill.amount).toBe(123.45);
+  const {price}=await (await call("/price?coin=bitcoin",undefined,user,"cash")).json();
+  expect(fill.quantity).toBeCloseTo(fill.amount/price,7);
+  expect(await (await trade(buy)).json()).toEqual(fill);
+  expect((await trade({...buy, cashCents:14567})).status).toBe(409);
+  expect((await trade({...buy, quantity:1})).status).toBe(400);
+  const sell = {...buy, side:"sell", cashCents:5000, key:crypto.randomUUID()};
+  expect((await (await trade(sell)).json()).amount).toBe(50);
+  expect((await trade({...sell,cashCents:99999,key:crypto.randomUUID()})).status).toBe(409);
+  const portfolio=await (await call("/api/portfolio",undefined,user,"cash")).json();
+  expect(portfolio.cash).toBeCloseTo(settings.startingCash-73.45);
+  expect(portfolio.history).toHaveLength(2);
+});
+
+it("isolates group discussions, restricts publishing and persists feed subscriptions",async()=>{
+  const request=(p,b,c)=>call(p,b,c,"spaces");
+  const owner=sessionCookie(await request("/api/guest/start",{},""));
+  const reader=sessionCookie(await request("/api/guest/start",{},""));
+  for(const kind of ["group","channel"]) {
+    const {id}=await (await request("/api/chat/spaces/create",{title:"Test "+kind,kind},owner)).json();
+    expect(id).toMatch(/^room\//);
+    const url="/api/chat?space="+encodeURIComponent(id);
+    expect((await request(url,undefined,reader)).status).toBe(403);
+    expect((await request("/api/chat/spaces/membership",{id,join:true},reader)).status).toBe(200);
+    const directory=await (await request("/api/chat/spaces",undefined,reader)).json();
+    expect(directory.rooms.find(r=>r.id===id).joined).toBe(1);
+    await db.prepare("UPDATE chat_messages SET created=0 WHERE message=?").bind("Room topic").run();
+    const post={text:"Room topic",key:crypto.randomUUID(),space:id};
+    expect((await request("/api/chat/send",post,owner)).status).toBe(200);
+    expect((await (await request(url,undefined,reader)).json()).at(-1).message).toBe("Room topic");
+    expect((await request("/api/chat/send",{...post,key:crypto.randomUUID()},reader)).status).toBe(kind==="group"?200:403);
+    expect((await (await request("/api/chat",undefined,reader)).json()).some(m=>m.message==="Room topic")).toBe(false);
+    expect((await request("/api/chat/spaces/membership",{id,join:false},reader)).status).toBe(200);
+    expect((await request(url,undefined,reader)).status).toBe(403);
+  }
+  const directory=async()=>await (await request("/api/chat/spaces",undefined,reader)).json();
+  const feed=(await directory()).feeds[0];
+  expect((await request("/api/chat/spaces/membership",{id:feed.id,join:true},reader)).status).toBe(200);
+  expect((await directory()).feeds.find(f=>f.id===feed.id).joined).toBe(true);
+  expect((await request("/api/chat/send",{text:"news",key:crypto.randomUUID(),space:feed.id},reader)).status).toBe(403);
+});

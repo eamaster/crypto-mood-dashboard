@@ -67,3 +67,7 @@ The Market floor is a shared conversation. Open a member’s public ID under Dir
 The paper wallet shows virtual buying power, holdings and the latest 100 trade cash movements with their post-fill balances. It uses the portfolio ledger. All funds are simulated.
 
 The Modules hub and pinned navigation use the catalog in `src/config/modules.js`. Add a route there when it should appear in discovery. The sentiment analyzer scores pasted headlines locally using the same keyword function as the market API. **Load headlines** retrieves recent news for the selected coin.
+
+Paper orders accept a cash value in virtual USDT or a coin quantity. The preview uses the latest displayed quote. The server converts cash instructions at the fill price, rounds to tradable units, and books both sides in the existing wallet ledger. USD quotes use the simulator’s one-to-one USDT convention.
+
+In Chat, open **Groups & channels** to create or join a public discussion group or a publisher-owned broadcast channel. Open **News channels** to subscribe to an asset’s current news feed. Memberships follow your signed-in account across devices. Direct messages remain separate.

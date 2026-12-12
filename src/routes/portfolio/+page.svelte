@@ -4,16 +4,14 @@
   import { guest, money, pct } from "../../ui/state";
   import GuestActions from "../../ui/GuestActions.svelte";
   import Chart from "../../ui/Chart.svelte";
-  import { settings } from "../../config/constants";
 </script>
 
 <small>PAPER TRADING</small>
 <h1>Portfolio</h1>
 <section class="surface">
-  <h2>Market order</h2>
+  <h2>Paper exchange</h2>
   <p>
-    Starting balance {money(settings.startingCash)} USDT. USD quotes are valued at
-    1 USDT per dollar.
+    Exchange virtual USDT and crypto at the current market price. USD quotes use a 1:1 USDT rate.
   </p>
   <GuestActions mode="trade" />
 </section>
@@ -22,7 +20,7 @@
       >
         <small>{label}</small><strong>{money(v)}</strong
         >{#if label.includes("P&L")}<span
-            >{pct(
+            >{label === "Unrealized P&L" && !$guest.holdings.length ? "No open positions" : pct(
               label === "Realized P&L"
                 ? $guest.realizedPct
                 : $guest.unrealizedPct,
