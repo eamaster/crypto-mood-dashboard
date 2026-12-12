@@ -83,7 +83,7 @@
       </div>
       <Chart data={s} {technical} />
       <div class="actions">
-        <a class="primary" href={base + "/portfolio"}>Paper trade ↗</a><a
+        <a class="primary" href={base + "/portfolio"}>Paper trade ↗</a><a href={base+"/chat?asset="+s.coin}>Discuss {SUPPORTED_COINS[s.coin].symbol}</a><a
           href="#quest">Predict &amp; earn points ↓</a
         >
       </div>
@@ -122,7 +122,7 @@
         </div>{/each}
     </section>
     <section class="surface outlook">
-      <h2>Workers AI outlook</h2>
+      <h2>AI market outlook</h2>
       {#if s.ai}<p>{s.ai.patternOutlook}</p>
         <ul>
           {#each s.ai.rationale as reason}<li>{reason}</li>{/each}

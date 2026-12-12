@@ -327,6 +327,55 @@ it("sends signed opt-in push for other members and retires expired endpoints", a
   await set("on"); await set("off"); await otherPost(); await dispatch();
   expect(sends).toBe(2);
 });
+it("scopes private history, quotes, inbox and author mutations to the conversation", async () => {
+  const request = (path, body, identity) => call(path,body,identity,"conversation-test");
+  async function member(){
+    const cookie=sessionCookie(await request("/api/guest/start",{},""));
+    const state=await (await request("/api/guest/me",undefined,cookie)).json();
+    return {cookie,...state};
+  }
+  const a=await member(), b=await member(), outsider=await member();
+  const notify = (who) => request("/api/chat/notifications", {action:"on",endpoint:"https://fcm.googleapis.com/fcm/send/"+who.memberId},who.cookie);
+  await notify(b); await notify(outsider);
+  const post={text:"Private market thesis",peer:b.memberId,key:crypto.randomUUID(),asset:"ethereum"};
+  const sent=await request("/api/chat/send",post,a.cookie);
+  expect(sent.status).toBe(200);
+  const message=(await sent.json()).at(-1);
+  const delivered=[];
+  await deliverNotifications({DB:db,CHAT_PUSH_JWK:pushKey},Date.now(),async url=>{
+    delivered.push(url);return new Response(null,{status:201});
+  });
+  expect(delivered).toContain("https://fcm.googleapis.com/fcm/send/"+b.memberId);
+  expect(delivered).not.toContain("https://fcm.googleapis.com/fcm/send/"+outsider.memberId);
+  const thread = async (reader,peer) => (await request("/api/chat?peer="+peer.memberId,undefined,reader.cookie)).json();
+  expect((await thread(b,a))[0]).toMatchObject({id:message.id,asset:"ethereum"});
+  expect(await thread(outsider,a)).toEqual([]);
+  expect((await (await request("/api/chat",undefined,outsider.cookie)).json()).some(m=>m.id===message.id)).toBe(false);
+  expect(await (await request("/api/chat/inbox",undefined,outsider.cookie)).json()).toEqual([]);
+  expect((await (await request("/api/chat/inbox",undefined,b.cookie)).json())[0].id).toBe(a.memberId);
+  const mutation={id:message.id,revision:0,peer:a.memberId,text:"Edited thesis"};
+  expect((await request("/api/chat/edit",mutation,b.cookie)).status).toBe(409);
+  expect((await request("/api/chat/delete",mutation,outsider.cookie)).status).toBe(409);
+  expect((await request("/api/chat/send",{key:crypto.randomUUID(),text:"Cross-room quote",replyTo:message.id},outsider.cookie)).status).toBe(409);
+  mutation.peer=b.memberId;
+  expect((await request("/api/chat/edit",mutation,a.cookie)).status).toBe(200);
+  expect((await request("/api/chat/edit",mutation,a.cookie)).status).toBe(409);
+  const response=await request("/api/chat/send",{peer:a.memberId,key:crypto.randomUUID(),text:"Agree",replyTo:message.id},b.cookie);
+  expect((await response.json()).at(-1).replyText).toBe(mutation.text);
+  expect((await request("/api/chat/delete",{...mutation,revision:1},a.cookie)).status).toBe(200);
+  expect((await thread(b,a))[0].replyText).toBeNull();
+});
+it("reconciles wallet activity against actual cash after a buy and a sell",async()=>{
+  const id=sessionCookie(await call("/api/guest/start",{},"","wallet"));
+  for(const side of ["buy","sell"]){
+    const r=await call("/api/portfolio/trade",{key:crypto.randomUUID(),side,coin:"bitcoin",quantity:1},id,"wallet");
+    expect(r.status).toBe(200);
+  }
+  const w=await (await call("/api/portfolio",undefined,id,"wallet")).json();
+  expect(w.history[0].balanceAfter).toBe(w.cash*100);
+  expect(w.history[1].balanceAfter).toBe(w.history[0].balanceAfter-w.history[0].amount);
+  expect(w.history[1].balanceAfter+w.history[1].amount).toBe(settings.startingCash*100);
+});
 it("rotates credentials on recovery and enforces cached blocks", async () => {
   const res = await call("/api/guest/restore", { code }, "");
   expect(res.status).toBe(200);

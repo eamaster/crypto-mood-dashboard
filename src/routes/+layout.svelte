@@ -90,7 +90,7 @@
         >{c.symbol}</option
       >{/each}</select
   >
-  {#if $guest}<a class="pill" href={base + "/portfolio"}
+  {#if $guest}<a class="pill" href={base + "/wallet"}
       >{money($guest.cash)} · {$guest.points} pts</a
     ><a class="pill" href={base + "/account"}>Account</a>{:else}<button disabled={working} on:click={() => login()}
       >Start as Guest</button
@@ -116,5 +116,9 @@
   </aside>{/if}
 <main class="workspace"><slot /></main>
 <footer class="terminal-foot">
-  Crypto Mood Dashboard · Simulated trading · Exchange quotes in USD
+  <strong>Crypto Mood Dashboard</strong> · Paper trading in virtual USDT
+  <div>Market data · <a href="https://www.kraken.com/prices">Kraken</a> · <a href="https://exchange.coinbase.com/">Coinbase Exchange</a></div>
+  <div>Headline feeds · <a href="https://newsapi.org/">NewsAPI</a> · <a href="https://news.google.com/">Google News</a> · <a href="https://www.coindesk.com/">CoinDesk</a></div>
 </footer>
+
+<style>.terminal-foot a {color:var(--accent)} .terminal-foot div {margin-top:.35rem}</style>

@@ -1,4 +1,5 @@
 <script>
+  import { page } from "$app/stores";
   import { base } from "$app/paths";
   import { WORKER_URL } from "../../lib/config";
   import { guest } from "../../ui/state";
@@ -11,7 +12,7 @@
 {:else}
   <section class="surface community-panel">
     <h1>Community chat</h1>
-    {#if base}<a href={WORKER_URL + "/chat"}>Open the chatroom</a>
+    {#if base}<a href={WORKER_URL + "/chat" + $page.url.search}>Open the chatroom</a>
     {:else}<p>Start as Guest or sign in to join the conversation.</p>
       <a href="/account">Sign in</a>{/if}
   </section>

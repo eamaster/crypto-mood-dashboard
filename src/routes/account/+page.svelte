@@ -1,4 +1,5 @@
 <script>
+  import ChatIdentity from "../../ui/ChatIdentity.svelte";
   import { page } from "$app/stores";
   import { base } from "$app/paths";
   import { WORKER_URL } from "../../lib/config";
@@ -52,6 +53,7 @@
   {#if base}<a href={WORKER_URL + "/account"}>Open secure account page</a>
   {:else if $guest?.username}
     <p>Signed in as <strong>{$guest.username}</strong></p>
+    <ChatIdentity />
     <button disabled={working} on:click={() => submit("logout")}
       >Sign out</button
     >
