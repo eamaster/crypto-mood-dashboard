@@ -1,20 +1,69 @@
 <script>
   import { onMount, tick } from "svelte";
-  import { api, loadGuest } from "./state";
+  import { api, coin } from "./state";
   import { community } from "../config/community";
   import { emojiGroups } from "../config/emoji";
+  import { base } from "$app/paths";
+  import { SUPPORTED_COINS } from "../config/constants";
+  import ChatIdentity from "./ChatIdentity.svelte";
   import ChatNotifications from "./ChatNotifications.svelte";
   export let memberId, publicHandle;
-  let editing = false, chosen = "", handleIssue = "", saving = false;
-  const handle = name => "@" + name;
-  async function saveHandle() {
-    if (saving) return;
-    saving = true; handleIssue = "";
+  const handle = (name) => "@" + name;
+  let target = null,
+    inbox = [],
+    address = "",
+    modifying = null,
+    removing = null,
+    attach = false;
+  const drafts = new Map();
+  async function selectThread(person) {
+    if (sending) return;
+    drafts.set(target?.id ?? 0, { text: modifying ? "" : draft, attach });
+    target = person;
+    version++;
+    messages = [];
+    loading = true;
+    replying = modifying = removing = null;
+    picker = details = searchOpen = false;
+    pendingKey = query = error = sendError = "";
+    const previous = drafts.get(person?.id ?? 0);
+    draft = previous?.text || "";
+    attach = previous?.attach || false;
+    await update();
+  }
+  async function findMember() {
     try {
-      await api("/api/chat/handle", {handle:chosen});
-      await loadGuest(); await poll(); editing=false;
-    } catch (e) { handleIssue=e.message; }
-    finally { saving=false; }
+      const person = await api(
+        "/api/chat/member?handle=" + encodeURIComponent(address),
+      );
+      address = "";
+      await selectThread(person);
+    } catch (e) {
+      sendError = e.message;
+    }
+  }
+  function edit(m) {
+    modifying = m;
+    replying = null;
+    draft = m.message;
+    pendingKey = "";
+    input.focus();
+  }
+  async function remove(m) {
+    sending = true;
+    try {
+      await api("/api/chat/delete", {
+        id: m.id,
+        revision: m.edited,
+        peer: target?.id,
+      });
+      removing = null;
+      await update();
+    } catch (e) {
+      sendError = e.message;
+    } finally {
+      sending = false;
+    }
   }
   let replying = null,
     picker = false,
@@ -32,7 +81,10 @@
     day: "numeric",
     year: "numeric",
   });
-  $: participants = new Map([...messages.map(m => [m.memberId, m.handle]), [memberId, publicHandle]]);
+  $: participants = new Map([
+    ...messages.map((m) => [m.memberId, m.handle]),
+    [memberId, publicHandle],
+  ]);
   $: visible = messages.filter(
     (m) =>
       !query.trim() ||
@@ -41,6 +93,7 @@
         .includes(query.trim().toLowerCase()),
   );
   function reply(message) {
+    modifying = null;
     replying = message;
     pendingKey = "";
     picker = false;
@@ -78,12 +131,16 @@
     const revision = ++version;
     try {
       const rows = post
-        ? await api("/api/chat/send", {
+        ? await api(modifying ? "/api/chat/edit" : "/api/chat/send", {
+            id: modifying?.id,
+            revision: modifying?.edited,
+            peer: target?.id,
+            asset: attach ? $coin : null,
             text: draft,
             key: pendingKey,
             replyTo: replying?.id,
           })
-        : await api("/api/chat");
+        : await api("/api/chat" + (target ? "?peer=" + target.id : ""));
       if (!active || revision !== version) return;
       const follow =
         post ||
@@ -92,6 +149,8 @@
       messages = rows;
       error = "";
       if (post) {
+        modifying = null;
+        attach = false;
         replying = null;
         picker = false;
         draft = "";
@@ -99,6 +158,8 @@
       }
       await tick();
       if (follow && feed) feed.scrollTop = feed.scrollHeight;
+      const conversations = await api("/api/chat/inbox");
+      if (active && revision === version) inbox = conversations;
     } catch (e) {
       if (active && revision === version) {
         if (post) sendError = e.message;
@@ -142,6 +203,11 @@
     });
   }
   onMount(() => {
+    const asset = new URL(location.href).searchParams.get("asset");
+    if (asset && Object.hasOwn(SUPPORTED_COINS, asset)) {
+      coin.set(asset);
+      attach = true;
+    }
     poll();
     const timer = setInterval(poll, community.pollMs);
     document.addEventListener("visibilitychange", poll);
@@ -155,44 +221,70 @@
 
 <section class="messenger" aria-label="Community chat">
   <aside class:expanded={details} class="room-sidebar">
-    <h2>Room details</h2>
-    <div class="room-identity">
-      <span class="avatar self">#</span>
-      <div>
-        <small>Your public ID</small><strong>{handle(publicHandle)}</strong>
-      </div>
-    </div>
-    <button on:click={()=>{editing=!editing; chosen=publicHandle;handleIssue="";}}>Edit public ID</button>
-    {#if editing}<form on:submit|preventDefault={saveHandle}>
-      <label>Public chat ID<input bind:value={chosen} pattern={community.usernamePattern} required /></label>
-      <button disabled={saving}>Save ID</button><small role="status">{handleIssue}</small>
-    </form>{/if}
-    <ChatNotifications />
+    <h2>Conversations</h2>
+    <button
+      class:selected={!target}
+      class="thread"
+      disabled={sending}
+      on:click={() => selectThread(null)}># Market floor</button
+    >
+    <h3>Direct messages</h3>
+    <form class="lookup" on:submit|preventDefault={findMember}>
+      <input
+        aria-label="Member public ID"
+        placeholder="@public_id"
+        required
+        bind:value={address}
+      /><button disabled={sending}>Open</button>
+    </form>
+    {#each inbox as person}<button
+        class="thread"
+        disabled={sending}
+        class:selected={target?.id === person.id}
+        on:click={() => selectThread(person)}
+      >
+        <strong>@{person.handle}</strong><small>{person.preview}</small></button
+      >{/each}
+    <details>
+      <summary>My identity &amp; notifications</summary><ChatIdentity
+      /><ChatNotifications />
+    </details>
     <h3>Recent participants</h3>
     <ul>
-      {#each Array.from(participants) as [id,name]}<li>
-          <span class="avatar">{name.slice(0,2).toUpperCase()}</span>{handle(name)}
-          {id === memberId ? "· You" : ""}
+      {#each Array.from(participants) as [id, name]}<li>
+          <span class="avatar">{name.slice(0, 2).toUpperCase()}</span>{handle(
+            name,
+          )}
+          {#if id === memberId}
+            · You{:else}<button
+              disabled={sending}
+              aria-label={"Message @" + name}
+              on:click={() => selectThread({ id, handle: name })}>DM</button
+            >{/if}
         </li>{/each}
     </ul>
   </aside>
   <div class="conversation">
     <header class="room-heading">
-      <span class="avatar room-icon" aria-hidden="true">#</span>
+      <span class="avatar room-icon" aria-hidden="true"
+        >{target ? target.handle.slice(0, 2).toUpperCase() : "↗"}</span
+      >
       <div>
-        <h1>Community chat</h1>
+        <h1>{target ? "@" + target.handle : "Market floor"}</h1>
         <small
           >{error
             ? "Reconnecting…"
             : loading
               ? "Connecting…"
-              : "Market discussion"}</small
+              : target
+                ? "Private conversation"
+                : "Community chat · Paper trading"}</small
         >
       </div>
       <button
         class="details-button"
         aria-expanded={details}
-        on:click={() => (details = !details)}>Info</button
+        on:click={() => (details = !details)}>Chats</button
       >
       <button
         aria-expanded={searchOpen}
@@ -230,11 +322,29 @@
               <b>{handle(m.replyHandle)}</b><span dir="auto">{m.replyText}</span
               >
             </blockquote>{/if}
+          {#if m.asset}<a
+              class="asset-tag"
+              href={base + "/portfolio"}
+              on:click={() => coin.set(m.asset)}
+              >{SUPPORTED_COINS[m.asset]?.symbol} · Paper trade ↗</a
+            >{/if}
           <p dir="auto">{m.message}</p>
           <div class="bubble-foot">
             <time datetime={new Date(m.created).toISOString()}
               >{time.format(m.created)}</time
             >
+            {#if m.edited}<small>Edited</small>{/if}
+            {#if m.mine}
+              <button disabled={sending} on:click={() => edit(m)}>Edit</button>
+              {#if removing === m.id}<button
+                  disabled={sending}
+                  on:click={() => remove(m)}>Confirm delete</button
+                ><button on:click={() => (removing = null)}>Keep</button>
+              {:else}<button
+                  disabled={sending}
+                  on:click={() => (removing = m.id)}>Delete</button
+                >{/if}
+            {/if}
             <button
               disabled={sending}
               on:click={() => reply(m)}
@@ -257,6 +367,19 @@
           {sendError ||
             "Connection interrupted. Your conversation will refresh automatically."}
         </div>{/if}
+      {#if modifying}<div class="reply-preview">
+          Editing your message <button
+            type="button"
+            on:click={() => {
+              modifying = null;
+              draft = "";
+            }}>Cancel edit</button
+          >
+        </div>
+      {:else}<label class="ticker-toggle"
+          ><input type="checkbox" bind:checked={attach} disabled={sending} />
+          Discuss {SUPPORTED_COINS[$coin].symbol}</label
+        >{/if}
       {#if replying}<div class="reply-preview">
           <div>
             <strong>Reply to {handle(replying.handle)}</strong><span
@@ -310,8 +433,9 @@
         ></textarea>
         <button
           class="primary"
-          aria-label="Send message"
-          disabled={sending || !draft.trim()}>Send ➤</button
+          aria-label={modifying ? "Save changes" : "Send message"}
+          disabled={sending || !draft.trim()}
+          >{modifying ? "Save" : "Send ➤"}</button
         >
       </div>
     </form>
@@ -319,6 +443,62 @@
 </section>
 
 <style>
+  .asset-tag {
+    padding: 0.2rem 0.6rem;
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+    border-radius: 2rem;
+    text-decoration: none;
+    font-weight: 650;
+  }
+  .room-sidebar details summary {
+    font-size: 0.85rem;
+  }
+  .thread {
+    width: 100%;
+    text-align: left;
+    border-radius: 0.75rem;
+    margin: 0.2rem 0;
+    padding: 0.55rem 0.75rem;
+  }
+  .thread.selected {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  }
+  .thread small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .lookup {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .lookup input {
+    min-width: 0;
+    width: 100%;
+  }
+  details {
+    border-block: 1px solid var(--line);
+    padding: 0.7rem 0;
+    margin: 0.9rem 0;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--accent);
+  }
+  .ticker-toggle,
+  .asset-tag {
+    font-size: 0.8rem;
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .bubble-foot {
+    flex-wrap: wrap;
+  }
+
   .messenger {
     display: grid;
     grid-template-columns: minmax(12rem, 23%) minmax(0, 1fr);
@@ -328,8 +508,12 @@
     overflow: hidden;
     background: var(--panel);
   }
-  .room-sidebar {overflow-wrap:anywhere;}
-  .room-sidebar input {max-width:100%;}
+  .room-sidebar {
+    overflow-wrap: anywhere;
+  }
+  .room-sidebar input {
+    max-width: 100%;
+  }
   .room-sidebar {
     padding: 1.25rem;
     border-inline-end: 1px solid var(--line);
@@ -343,7 +527,6 @@
     margin: 1.5rem 0 0.6rem;
     color: var(--quiet);
   }
-  .room-identity,
   li,
   .room-heading,
   .compose-line,
@@ -353,7 +536,6 @@
     align-items: center;
     gap: 0.65rem;
   }
-  .room-identity strong,
   .reply-preview span,
   blockquote span {
     display: block;
@@ -378,12 +560,9 @@
     color: var(--blue);
     font-weight: 700;
   }
-  .self,
   .room-icon {
     background: var(--accent);
     color: var(--bg);
-  }
-  .room-icon {
     width: 2.6rem;
     height: 2.6rem;
     font-size: 1.35rem;
@@ -403,6 +582,8 @@
     border-bottom: 1px solid var(--line);
   }
   .room-heading > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
     flex: 1;
   }
   .room-heading h1 {
@@ -561,7 +742,7 @@
     }
     .room-sidebar {
       display: none;
-      max-height: 25%;
+      max-height: 45%;
       border-bottom: 1px solid var(--line);
     }
     .room-sidebar.expanded,

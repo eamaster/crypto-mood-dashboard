@@ -16,6 +16,7 @@ export const links = [
   ["Dashboard", "/"],
   ["Technical Analysis", "/technical-analysis"],
   ["Portfolio", "/portfolio"],
+  ["Wallet", "/wallet"],
   ["Alerts", "/alerts"],
   ["Chat", "/chat"],
   ["Modules", "/modules"],

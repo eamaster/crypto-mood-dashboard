@@ -1,4 +1,6 @@
 <script>
+  import TradeLedger from "../../ui/TradeLedger.svelte";
+  import { base } from "$app/paths";
   import { guest, money, pct } from "../../ui/state";
   import GuestActions from "../../ui/GuestActions.svelte";
   import Chart from "../../ui/Chart.svelte";
@@ -58,23 +60,8 @@
   </div>
   <section class="surface">
     <h2>Trade history</h2>
-    <table>
-      <thead
-        ><tr
-          ><th>Asset / side</th><th>Quantity</th><th>Fill price</th><th
-            >Value</th
-          ></tr
-        ></thead
-      ><tbody
-        >{#each $guest.history as t}<tr
-            ><td>{t.coin} · {t.side}</td><td>{t.quantity}</td><td
-              >{money(t.price)}</td
-            ><td>{money(t.amount / 100)}</td></tr
-          >{:else}<tr
-            ><td colspan="4">Your first paper order will appear here.</td></tr
-          >{/each}</tbody
-      >
-    </table>
+    <a href={base+"/wallet"}>Open paper wallet ↗</a>
+    <TradeLedger entries={$guest.history} />
   </section>
   <section class="surface">
     <h2>Predictions</h2>

@@ -67,7 +67,7 @@ export async function account(request, env, path, body, coin, frame) {
     return row;
   }
   if (path === "/api/chat/notifications") return subscriptions(q, env, guest, body);
-  if (path.startsWith("/api/chat")) return room(q, guest, body, request.method === "POST");
+  if (path.startsWith("/api/chat")) return room(q, guest, body, path, new URL(request.url));
   const id = guest.id;
   if (path === "/api/guest/start") return { active: true };
   if (path === "/api/points/checkin") {
@@ -249,7 +249,12 @@ export async function account(request, env, path, body, coin, frame) {
     all(q("SELECT * FROM positions WHERE guest=? AND units>0", id)),
     all(
       q(
-        "SELECT * FROM trades WHERE guest=? ORDER BY created DESC LIMIT 100",
+        `SELECT recent.*,
+          (SELECT cash FROM portfolios WHERE guest=?1) -
+          COALESCE(sum(iif(side='sell',amount,-amount)) OVER
+            (ORDER BY seq DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS balanceAfter
+          FROM (SELECT rowid AS seq,* FROM trades WHERE guest=?1 ORDER BY rowid DESC LIMIT 100) recent
+          ORDER BY seq DESC`,
         id,
       ),
     ),

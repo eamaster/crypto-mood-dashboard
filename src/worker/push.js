@@ -88,8 +88,8 @@ export async function deliverNotifications(env, now, send = fetch) {
     .run();
   const { results } = await db
     .prepare(
-      `SELECT s.*, (SELECT MAX(id) FROM chat_messages WHERE id>s.cursor AND guest<>s.guest) AS latest
-    FROM chat_subscriptions s WHERE s.next_attempt<=? AND latest IS NOT NULL ORDER BY s.next_attempt,s.cursor LIMIT ?`,
+      `SELECT s.*, (SELECT MAX(id) FROM chat_messages WHERE id>s.cursor AND guest<>s.guest AND (thread='' OR thread LIKE m.number||':%' OR thread LIKE '%:'||m.number)) AS latest
+    FROM chat_subscriptions s JOIN room_members m ON m.guest=s.guest WHERE s.next_attempt<=? AND latest IS NOT NULL ORDER BY s.next_attempt,s.cursor LIMIT ?`,
     )
     .bind(now, batchSize)
     .all();
