@@ -13,18 +13,21 @@ export const modules = {
     nav: "Portfolio",
   },
   wallet: {
+    requiresSession: true,
     title: "Paper wallet",
     detail: "Virtual cash, holdings and cash movements",
     group: "Trading workspace",
     nav: "Wallet",
   },
   alerts: {
+    requiresSession: true,
     title: "Price alerts",
     detail: "Price and RSI thresholds",
     group: "Trading workspace",
     nav: "Alerts",
   },
   chat: {
+    requiresSession: true,
     title: "Trading conversations",
     detail: "Market floor, groups, broadcast channels, coin news and direct messages",
     group: "Trading workspace",

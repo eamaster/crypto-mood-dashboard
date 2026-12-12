@@ -1,5 +1,7 @@
 <script>
+  import Timeframes from "./Timeframes.svelte";
   import { onMount } from "svelte";
+  import { workspaceHref } from "../lib/config";
   import { base } from "$app/paths";
   import {
     coin,
@@ -33,12 +35,7 @@
         : SUPPORTED_COINS[$coin].name + " overview"}
     </h1>
   </div>
-  <div class="segments" aria-label="Chart timeframe">
-    {#each Object.keys(frames) as f}<button
-        aria-pressed={$frame === f}
-        on:click={() => frame.set(f)}>{f}</button
-      >{/each}
-  </div>
+  <Timeframes />
 </div>
 {#if $issue}<section class="surface" role="status">
     {$issue}
@@ -83,7 +80,7 @@
       </div>
       <Chart data={s} {technical} />
       <div class="actions">
-        <a class="primary" href={base + "/portfolio"}>Paper trade ↗</a><a href={base+"/chat?asset="+s.coin}>Discuss {SUPPORTED_COINS[s.coin].symbol}</a><a
+        <a class="primary" href={base + "/portfolio"}>Paper trade ↗</a><a href={workspaceHref("/chat")+"?asset="+s.coin}>Discuss {SUPPORTED_COINS[s.coin].symbol}</a><a
           href="#quest">Predict &amp; earn points ↓</a
         >
       </div>

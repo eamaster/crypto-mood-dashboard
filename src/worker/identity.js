@@ -58,6 +58,7 @@ export async function identity(db, request, path, body, guest) {
   if (path.endsWith("/logout")) {
     if (guest)
       await db.batch([
+        q("DELETE FROM chat_subscriptions WHERE session=?", guest.session),
         q("DELETE FROM device_sessions WHERE token=?", guest.session),
         q("UPDATE guests SET session=? WHERE session=?", sessionHash, guest.session),
       ]);

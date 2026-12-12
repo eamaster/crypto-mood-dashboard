@@ -1,6 +1,7 @@
 export const productionOrigin =
   "https://crypto-mood-dashboard-production.smah0085.workers.dev";
 
-export function marketPath(coin, frame) {
-  return "/api/market?" + new URLSearchParams({ coin, frame });
+export const guideRoute = "/api/market/guide";
+export function marketPath(coin, frame, route = "/api/market") {
+  return route + "?" + new URLSearchParams({ coin, frame });
 }

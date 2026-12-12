@@ -1,4 +1,5 @@
 <script>
+  import { accountHref } from "../lib/config";
   import {
     guest,
     frame,
@@ -9,7 +10,6 @@
     api,
     start,
   } from "./state";
-  import { base } from "$app/paths";
   import { onMount } from "svelte";
   import {
     maxBuyQuantity,
@@ -24,9 +24,6 @@
   let side = "buy",
     denomination = "cash",
     entered,
-    metric = "price",
-    op = "<",
-    target,
     direction = "UP",
     hours = 1,
     working = false,
@@ -203,36 +200,8 @@
   <p role="status">{problem || tradeMessage}</p>
   {#if $guest?.history.length && !$guest.username}<a
       class="pill"
-      href={base + "/account?mode=save"}>Save my portfolio</a
+      href={accountHref + "?mode=save"}>Save my portfolio</a
     >{/if}
-{:else if mode === "alert"}<form
-    class="actions"
-    on:submit|preventDefault={() =>
-      send("alerts/create", { metric, op, target })}
-  >
-    <label
-      >Alert on<select bind:value={metric}
-        ><option value="price">Price (USD)</option><option value="rsi"
-          >RSI (14) · {$frame}</option
-        ></select
-      ></label
-    ><label
-      >Condition<select bind:value={op}
-        ><option value="<">Below</option><option value=">">Above</option
-        ></select
-      ></label
-    >
-    <label
-      >Threshold<input
-        type="number"
-        bind:value={target}
-        min="0.00000001"
-        max={metric === "rsi" ? 100 : undefined}
-        step="any"
-        required
-      /></label
-    ><button class="primary" disabled={working}>Create alert</button>
-  </form>
 {:else}<form
     class="actions"
     on:submit|preventDefault={() =>

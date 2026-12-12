@@ -1,3 +1,4 @@
+import { readPublic, writePublic } from "./public-cache";
 import { settings } from "../config/constants";
 const string = { type: "string" };
 const schema = {
@@ -37,10 +38,11 @@ export function valid(value, levels) {
     Object.keys(value.keyLevels).length === 2
   );
 }
+export const forecastKey = (coin, frame, time) => "forecast:4:" + coin + ":" + frame + ":" + time;
 export async function forecast(env, coin, frame, input) {
   if (!env.AI) return null;
-  const key = "forecast:4:" + coin + ":" + frame + ":" + input.time;
-  const hit = await env.RATE_LIMIT_KV.get(key, "json");
+  const key = forecastKey(coin, frame, input.time);
+  const hit = await readPublic(key, env.RATE_LIMIT_KV);
   if (hit) return hit.value;
   for (const model of [
     env.AI_PRIMARY || settings.primary,
@@ -87,9 +89,7 @@ export async function forecast(env, coin, frame, input) {
         typeof content === "string" ? JSON.parse(content) : content;
       const value = { ...parsed, keyLevels: input.levels };
       if (valid(value, input.levels)) {
-        await env.RATE_LIMIT_KV.put(key, JSON.stringify({ value }), {
-          expirationTtl: settings.aiTTL,
-        });
+        await writePublic(key, { value }, settings.aiTTL, env.RATE_LIMIT_KV);
         return value;
       }
       console.warn("Forecast validation failed", model);
@@ -99,8 +99,6 @@ export async function forecast(env, coin, frame, input) {
       clearTimeout(timer);
     }
   }
-  await env.RATE_LIMIT_KV.put(key, JSON.stringify({ value: null }), {
-    expirationTtl: 60,
-  });
+  await writePublic(key, { value: null }, settings.marketTTL, env.RATE_LIMIT_KV);
   return null;
 }

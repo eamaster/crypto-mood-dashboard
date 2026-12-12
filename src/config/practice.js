@@ -3,6 +3,8 @@ export const practice = Object.freeze({
   passPoints: 25,
   passDays: 7,
   maxBotCash: 100,
+  minBotCents: 2,
+  draftShare: 0.1,
   botBatch: 20,
   avatarBytes: 14000,
   avatarSize: 96,

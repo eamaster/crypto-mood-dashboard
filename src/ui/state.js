@@ -22,16 +22,17 @@ export const money = (value) =>
     : "Unavailable";
 export const pct = (v) =>
   Number.isFinite(v) ? v.toFixed(2) + "%" : "Unavailable";
-export async function api(path, body) {
+export async function api(path, body, signal) {
   const response = await fetch(
     WORKER_URL + path,
     body
       ? {
+          signal,
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
-      : {},
+      : {signal},
   );
   const data = await response.json();
   if (!response.ok)
@@ -81,9 +82,11 @@ export async function loadGuest() {
       guest.set(null);
       return;
     }
-    const seen = JSON.parse(sessionStorage.getItem("seen-alerts") || "[]");
+    const seenKey = "seen-alerts:" + result.memberId;
+    const eventId = (a) => a.id + ":" + a.triggered;
+    const seen = JSON.parse(sessionStorage.getItem(seenKey) || "[]");
     const fired = result.alerts.filter(
-      (a) => a.triggered && !seen.includes(a.id),
+      (a) => a.triggered && !seen.includes(eventId(a)),
     );
     if (fired.length)
       notice.set(
@@ -102,8 +105,8 @@ export async function loadGuest() {
           .join(" · "),
       );
     sessionStorage.setItem(
-      "seen-alerts",
-      JSON.stringify(result.alerts.filter((a) => a.triggered).map((a) => a.id)),
+      seenKey,
+      JSON.stringify(result.alerts.filter((a) => a.triggered).map(eventId)),
     );
     guest.set(result);
   } catch (e) {

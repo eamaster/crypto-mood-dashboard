@@ -1,3 +1,4 @@
+import { notificationTopics } from "./config/notifications";
 import { base, build, files, version } from "$service-worker";
 
 const prefix = "crypto-mood:" + self.registration.scope + ":";
@@ -32,18 +33,23 @@ self.addEventListener("fetch", event => {
   }
 });
 
+const validTopic = topic => Object.hasOwn(notificationTopics, topic) ? topic : "chat";
 self.addEventListener("push", event => {
-  event.waitUntil(self.registration.showNotification("Community chat", {
-    body: "New messages in Crypto Mood.", tag: "community-chat",
-    icon: base + "/icon-192.png"
+  const topic = validTopic(event.data?.text());
+  const { title, body, tag } = notificationTopics[topic];
+  event.waitUntil(self.registration.showNotification(title, {
+    body, tag, data:{topic}, icon: base + "/icon-192.png"
   }));
 });
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const url = new URL(base + "/chat", self.location.origin);
+  const topic = validTopic(event.notification.data?.topic);
+  const url = new URL(base + notificationTopics[topic].path, self.location.origin);
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({type:"window", includeUncontrolled:true});
-    const chat = windows.find(client => new URL(client.url).pathname.replace(/\/$/,"") === url.pathname);
-    return chat ? chat.focus() : self.clients.openWindow(url.href);
+    const existing = windows.find(client => new URL(client.url).origin === url.origin && new URL(client.url).pathname.replace(/\/$/,"") === url.pathname);
+    if (!existing) return self.clients.openWindow(url.href);
+    if (topic === "alerts") existing.postMessage({type:"refresh-alerts"});
+    return existing.focus();
   })());
 });
