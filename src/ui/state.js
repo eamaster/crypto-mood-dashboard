@@ -12,15 +12,6 @@ export const coin = writable("bitcoin"),
 export const guest = writable(null),
   notice = writable(""),
   recovery = writable("");
-export const links = [
-  ["Dashboard", "/"],
-  ["Technical Analysis", "/technical-analysis"],
-  ["Portfolio", "/portfolio"],
-  ["Wallet", "/wallet"],
-  ["Alerts", "/alerts"],
-  ["Chat", "/chat"],
-  ["Modules", "/modules"],
-];
 export const money = (value) =>
   Number.isFinite(value)
     ? new Intl.NumberFormat("en-US", {
@@ -49,6 +40,8 @@ export async function api(path, body) {
     });
   return data;
 }
+export const loadCoinNews = (asset) => api("/news?coin=" + encodeURIComponent(asset));
+
 let seq = 0,
   selection = "",
   missingRoute = false;

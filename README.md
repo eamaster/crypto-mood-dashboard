@@ -65,3 +65,5 @@ Account and Chat show the same public ID control. Saved accounts can select **Us
 The Market floor is a shared conversation. Open a member’s public ID under Direct messages for a two-person conversation. Only its participants can read it. Authors can edit or delete their messages. Quoted replies reflect edits and lose the quote when the original is removed. Use **Discuss** from a market chart to attach its ticker, or select a ticker in the composer. Readers can open the matching paper-order form.
 
 The paper wallet shows virtual buying power, holdings and the latest 100 trade cash movements with their post-fill balances. It uses the portfolio ledger. All funds are simulated.
+
+The Modules hub and pinned navigation use the catalog in `src/config/modules.js`. Add a route there when it should appear in discovery. The sentiment analyzer scores pasted headlines locally using the same keyword function as the market API. **Load headlines** retrieves recent news for the selected coin.
