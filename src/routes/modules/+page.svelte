@@ -1,36 +1,48 @@
 <script>
   import { base } from "$app/paths";
-  const modules = [
-    [
-      "technical-analysis",
-      "Technical analysis",
-      "Indicators, patterns and consensus",
-    ],
-    [
-      "portfolio",
-      "Portfolio tracker",
-      "Paper orders, allocation and trade history",
-    ],
-    ["alerts", "Price alerts", "Price and RSI thresholds"],
-    ["price-fetcher", "Price fetcher", "Exchange quotes and daily change"],
-    ["coin-news", "Coin news", "Latest headlines by asset"],
-    ["price-chart", "Price chart", "Historical closing prices"],
-    ["sentiment-analyzer", "Sentiment analyzer", "Analyze your own headlines"],
-    [
-      "mood-impact-chart",
-      "Mood impact chart",
-      "Compare news sentiment and prices",
-    ],
-  ];
+  import { modules } from "../../config/modules";
+  const entries = Object.entries(modules);
+  const groups = [...new Set(entries.map(([, m]) => m.group))];
 </script>
 
-<small>WORKSPACE</small>
 <h1>Modules</h1>
-<div class="module-grid">
-  {#each modules as [path, title, detail]}<a
-      class="surface"
-      href={base + "/" + path}
-      ><h2>{title} ↗</h2>
-      <p>{detail}</p></a
-    >{/each}
-</div>
+{#each groups as group}
+  <section>
+    <h2>{group}</h2>
+    <div class="module-grid">
+      {#each entries.filter(([, m]) => m.group === group) as [slug, m]}
+        <a class="surface" href={base + "/" + slug}
+          ><strong>{m.title}</strong><span aria-hidden="true">↗</span>
+          <p>{m.detail}</p></a
+        >
+      {/each}
+    </div>
+  </section>
+{/each}
+
+<style>
+  section {
+    margin-block: 1.6rem;
+  }
+  .module-grid a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    gap: 0.35rem 0.6rem;
+    color: var(--ink);
+  }
+  .module-grid a:hover {
+    border-color: var(--accent);
+  }
+  strong {
+    font-size: 1.1rem;
+  }
+  span {
+    color: var(--accent);
+  }
+  p {
+    grid-column: 1/-1;
+    color: var(--quiet);
+    margin: 0;
+  }
+</style>

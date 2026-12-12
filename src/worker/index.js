@@ -1,7 +1,7 @@
 import { frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, news, quote, series, snapshot } from "./market";
 import { account, evaluate } from "./guest";
-import { analyzeSentimentWithKeywords } from "../core/headlines";
+import { analyzeSentimentWithKeywords, headlineLimit } from "../core/headlines";
 
 import { deliverNotifications } from "./push";
 import { countRequest, currentMinute } from "./request-window";
@@ -115,7 +115,7 @@ async function dispatch(request, env, url) {
   if (path === "/sentiment") {
     if (
       !Array.isArray(body.headlines) ||
-      body.headlines.length > 100 ||
+      body.headlines.length > headlineLimit ||
       !body.headlines.every(
         (h) => typeof h === "string" || typeof h?.title === "string",
       )

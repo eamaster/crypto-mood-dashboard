@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { base } from "$app/paths";
   import { page } from "$app/stores";
+  import { navigation as links } from "../config/modules";
   import { SUPPORTED_COINS } from "../config/constants";
   import {
     coin,
@@ -11,7 +12,7 @@
     guest,
     notice,
     recovery,
-    links,
+
     start,
     loadGuest,
     accountIssue,

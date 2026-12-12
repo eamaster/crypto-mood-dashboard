@@ -15,9 +15,19 @@
     modifying = null,
     removing = null,
     attach = false;
+  let lookupBusy = false,
+    lookupIssue = "",
+    lookupVersion = 0;
+  $: lookupHandle = address.trim().replace(/^@/, "");
+  function resetLookup() {
+    lookupVersion++;
+    lookupIssue = "";
+    lookupBusy = false;
+  }
   const drafts = new Map();
   async function selectThread(person) {
     if (sending) return;
+    resetLookup();
     drafts.set(target?.id ?? 0, { text: modifying ? "" : draft, attach });
     target = person;
     version++;
@@ -32,14 +42,22 @@
     await update();
   }
   async function findMember() {
+    const name = lookupHandle;
+    if (!name || sending || lookupBusy) return;
+    const revision = ++lookupVersion;
+    lookupBusy = true;
+    lookupIssue = "";
     try {
       const person = await api(
-        "/api/chat/member?handle=" + encodeURIComponent(address),
+        "/api/chat/member?handle=" + encodeURIComponent(name),
       );
+      if (!active || revision !== lookupVersion) return;
       address = "";
       await selectThread(person);
     } catch (e) {
-      sendError = e.message;
+      if (revision === lookupVersion) lookupIssue = e.message;
+    } finally {
+      if (revision === lookupVersion) lookupBusy = false;
     }
   }
   function edit(m) {
@@ -235,8 +253,17 @@
         placeholder="@public_id"
         required
         bind:value={address}
-      /><button disabled={sending}>Open</button>
+        on:input={resetLookup}
+        autocapitalize="none"
+        spellcheck="false"
+        aria-describedby={lookupIssue ? "dm-lookup-status" : undefined}
+      /><button disabled={sending || lookupBusy || !lookupHandle}
+        >{lookupBusy ? "Opening…" : "Open"}</button
+      >
     </form>
+    {#if lookupIssue}<p id="dm-lookup-status" role="status">
+        {lookupIssue}
+      </p>{/if}
     {#each inbox as person}<button
         class="thread"
         disabled={sending}
@@ -471,10 +498,18 @@
     white-space: nowrap;
   }
   .lookup {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
     gap: 0.35rem;
   }
+  .lookup button {
+    white-space: nowrap;
+    overflow-wrap: normal;
+    min-height: 44px;
+  }
   .lookup input {
+    min-height: 44px;
     min-width: 0;
     width: 100%;
   }
