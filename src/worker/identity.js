@@ -13,7 +13,8 @@ export async function hash(value) {
     n.toString(16).padStart(2, "0"),
   ).join("");
 }
-const cookie = (value, age = 31536000) => ({
+const sessionSeconds = 365 * 24 * 60 * 60;
+const cookie = (value, age = sessionSeconds) => ({
   "Set-Cookie": `__Host-mood=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`,
 });
 export const sessionResult = (data, session) =>
@@ -56,11 +57,10 @@ export async function identity(db, request, path, body, guest) {
     typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
   if (path.endsWith("/logout")) {
     if (guest)
-      await q(
-        "UPDATE guests SET session=? WHERE session=?",
-        sessionHash,
-        guest.session,
-      ).run();
+      await db.batch([
+        q("DELETE FROM device_sessions WHERE token=?", guest.session),
+        q("UPDATE guests SET session=? WHERE session=?", sessionHash, guest.session),
+      ]);
     return Response.json({ signedOut: true }, { headers: cookie("", 0) });
   }
   await throttle(
@@ -136,8 +136,9 @@ export async function identity(db, request, path, body, guest) {
   )
     throw invalid();
   const changed = await q(
-    "UPDATE guests SET session=? WHERE username=? AND password_hash=? RETURNING id",
-    sessionHash,
+    `INSERT INTO device_sessions(token,guest,expires)
+     SELECT ?,id,? FROM guests WHERE username=? AND password_hash=? RETURNING guest`,
+    sessionHash, Date.now() + sessionSeconds * 1000,
     username,
     row.password_hash,
   ).first();

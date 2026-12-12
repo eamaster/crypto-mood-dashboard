@@ -27,11 +27,15 @@ export async function account(request, env, path, body, coin, frame) {
   const token = request.headers
     .get("Cookie")
     ?.match(/(?:^|; *)__Host-mood=([0-9a-f-]{36})(?:;|$)/)?.[1];
+  const tokenHash = token && await hash(token);
   const guest =
     token &&
     (await q(
-      "SELECT id,streak,username,session FROM guests WHERE session=?",
-      await hash(token),
+      `SELECT g.id,g.streak,g.username,m.number AS memberId,?1 AS session
+       FROM guests g JOIN room_members m ON m.guest=g.id
+       WHERE g.id IN (SELECT id FROM guests WHERE session=?1 UNION ALL
+                      SELECT guest FROM device_sessions WHERE token=?1 AND expires>?2)`,
+      tokenHash, Date.now(),
     ).first());
   if (path === "/api/guest/start" && !guest) {
     const session = uuid(),
@@ -282,6 +286,7 @@ export async function account(request, env, path, body, coin, frame) {
     unrealized = equity === null ? null : equity - wallet.cash / 100 - cost;
   return {
     username: guest.username,
+    memberId: guest.memberId,
     alias: id.slice(0, 8),
     cash: wallet.cash / 100,
     equity,
@@ -309,6 +314,7 @@ export async function evaluate(env, now = Date.now()) {
     .bind(Math.floor(now / 60000) - 1)
     .run();
   await db.prepare("DELETE FROM chat_messages WHERE created<?").bind(now - community.retentionDays * 86400000).run();
+  await db.prepare("DELETE FROM device_sessions WHERE expires<=?").bind(now).run();
   const pending = await all(
     db
       .prepare(

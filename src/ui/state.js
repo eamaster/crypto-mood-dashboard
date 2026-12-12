@@ -74,10 +74,15 @@ export async function refresh({ automatic = false } = {}) {
     if (id === seq) busy.set(false);
   }
 }
+export const accountIssue = writable("");
+let guestRequest = 0;
 export async function loadGuest() {
   if (base) return;
+  const request = ++guestRequest;
   try {
     const result = await api("/api/guest/me");
+    if (request !== guestRequest) return;
+    accountIssue.set("");
     if (!result) {
       guest.set(null);
       return;
@@ -108,8 +113,9 @@ export async function loadGuest() {
     );
     guest.set(result);
   } catch (e) {
+    if (request !== guestRequest) return;
     if (e.status === 401) guest.set(null);
-    else notice.set(e.message);
+    else accountIssue.set("Account refresh interrupted. Reconnecting…");
   }
 }
 export async function start() {

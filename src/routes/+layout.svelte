@@ -14,6 +14,7 @@
     links,
     start,
     loadGuest,
+    accountIssue,
     money,
     restoreSelection,
   } from "../ui/state";
@@ -109,6 +110,7 @@
       >Copy</button
     > <button on:click={() => recovery.set("")}>Dismiss</button>
   </aside>{/if}
+{#if $accountIssue}<aside class="message" role="status">{$accountIssue} <button on:click={loadGuest}>Retry</button></aside>{/if}
 {#if $notice}<aside role="status" class="message">
     {$notice} <button on:click={() => notice.set("")}>Dismiss</button>
   </aside>{/if}
