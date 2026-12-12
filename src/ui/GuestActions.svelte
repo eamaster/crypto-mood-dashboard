@@ -98,7 +98,7 @@
   {#if amount !== null}<p>Estimated {side === "buy" ? "cost" : "proceeds"}: {money(amount / 100)}</p>{/if}
   {#if quoteError}<p>{quoteError} <button on:click={() => loadQuote($coin)}>Retry quote</button></p>{/if}
   <p role="status">{problem || tradeMessage}</p>
-  {#if $guest?.history.length && !$guest.username}<a class="pill" href={base + "/account"}>Save my portfolio</a>{/if}
+  {#if $guest?.history.length && !$guest.username}<a class="pill" href={base + "/account?mode=save"}>Save my portfolio</a>{/if}
 {:else if mode === "alert"}<form
     class="actions"
     on:submit|preventDefault={() =>

@@ -1,4 +1,5 @@
 <script>
+  import { page } from "$app/stores";
   import { base } from "$app/paths";
   import { WORKER_URL } from "../../lib/config";
   import { api, guest, recovery, loadGuest } from "../../ui/state";
@@ -7,10 +8,10 @@
     password = "",
     code = "",
     restoring = false,
-    switching = false,
+    saveSelected = null,
     working = false,
     feedback = "";
-  $: mode = restoring ? "restore" : $guest && !switching ? "save" : "login";
+  $: mode = restoring ? "restore" : $guest && (saveSelected ?? $page.url.searchParams.get("mode") === "save") ? "save" : "login";
   function switchMode() {
     restoring = !restoring;
     password = code = feedback = "";
@@ -27,7 +28,8 @@
       });
       recovery.set(result.recovery || "");
       username = password = code = "";
-      restoring = switching = false;
+      restoring = false;
+      saveSelected = null;
       if (action === "logout") guest.set(null);
       await loadGuest();
       feedback = {
@@ -64,6 +66,7 @@
     {#if $guest && mode !== "save"}<p>
         Save your current guest recovery code before switching portfolios.
       </p>{/if}
+    {#if mode === "login"}<p>Use your saved username and password on any device.</p>{/if}
     <form class="community-form" on:submit|preventDefault={() => submit(mode)}>
       {#if restoring}<label
           >Recovery code<input
@@ -111,10 +114,10 @@
     {#if $guest && !restoring}<button
         disabled={working}
         on:click={() => {
-          switching = !switching;
+          saveSelected = mode !== "save";
           password = feedback = "";
         }}
-        >{switching
+        >{mode === "login"
           ? "Save this guest portfolio"
           : "Sign in to another portfolio"}</button
       >{/if}

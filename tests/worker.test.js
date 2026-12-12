@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { build } from "esbuild";
 import { settings } from "../src/config/constants";
@@ -53,16 +53,11 @@ beforeAll(async () => {
     },
   });
   db = await mf.getD1Database("DB");
-  const migration = await readFile(
-    "migrations/0001_guest_workspace.sql",
-    "utf8",
-  );
-  const statements = migration.match(
-    /CREATE TRIGGER[\s\S]+?\nEND;|CREATE [\s\S]+?;/g,
-  );
-  await db.batch(statements.map((s) => db.prepare(s)));
-  const upgrade = await readFile("migrations/0002_accounts_chat.sql", "utf8");
-  await db.batch(upgrade.split(";").map(s => s.trim()).filter(Boolean).map(s => db.prepare(s)));
+  for (const file of (await readdir("migrations")).filter(f => f.endsWith(".sql")).sort()) {
+    const sql = await readFile("migrations/" + file, "utf8");
+    const statements = sql.trim().match(/CREATE TRIGGER[\s\S]+?\nEND;|(?:CREATE|ALTER|INSERT) [\s\S]+?;/g);
+    await db.batch(statements.map(stmt => db.prepare(stmt)));
+  }
 }, 30000);
 afterAll(async () => await mf?.dispose());
 it("shares one snapshot and serves legacy public routes", async () => {
@@ -237,6 +232,12 @@ it("keeps a traded portfolio across enrollment, login and one-time recovery", as
   const snapshot = await (await call("/api/portfolio",undefined,sessionCookie(login))).json();
   expect(snapshot.username).toBe("chart_reader");
   expect(snapshot.history).toHaveLength(1);
+  const second = await auth("login", credentials, "", "second-device");
+  expect(second.status).toBe(200);
+  expect((await call("/api/chat",undefined,sessionCookie(login))).status).toBe(200);
+  expect((await auth("logout",{},sessionCookie(second))).status).toBe(200);
+  expect((await call("/api/chat",undefined,sessionCookie(second))).status).toBe(401);
+  expect((await call("/api/chat",undefined,sessionCookie(login))).status).toBe(200);
   const reset = await auth("restore",{code,password:"another unique passphrase"});
   expect(reset.status).toBe(200);
   expect((await reset.json()).recovery).not.toBe(code);
@@ -260,8 +261,21 @@ it("exchanges emoji between guests, handles retries and rejects rapid or anonymo
   const rows=await (await call("/api/chat",undefined,other)).json();
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({mine:0,message:msg.text});
-  expect(Object.keys(rows[0]).sort()).toEqual(["alias","created","id","message","mine"]);
+  expect(rows[0].memberId).toBeGreaterThan(0);
+  expect(rows[0]).not.toHaveProperty("username");
+  const reply={text:"Agreed 🤝",replyTo:rows[0].id,key:crypto.randomUUID()};
+  const response=await call("/api/chat/send", reply, other);
+  expect(response.status).toBe(200);
+  const posted=(await response.json()).at(-1);
+  expect(posted).toMatchObject({replyId:rows[0].id,replyText:msg.text,replyMember:rows[0].memberId});
+  expect(posted.memberId).not.toBe(rows[0].memberId);
+  expect((await call("/api/chat/send",reply,other)).status).toBe(200);
+  expect((await call("/api/chat/send",{...reply,replyTo:null},other)).status).toBe(409);
+  expect((await call("/api/chat/send",{...reply,replyTo:999999},other)).status).toBe(409);
   expect((await call("/api/chat/send",{...msg,key:crypto.randomUUID()})).status).toBe(429);
+  await db.prepare("DELETE FROM chat_messages WHERE id=?").bind(rows[0].id).run();
+  expect((await (await call("/api/chat",undefined,other)).json()).at(-1).replyId).toBeNull();
+
 });
 it("rotates credentials on recovery and enforces cached blocks", async () => {
   const res = await call("/api/guest/restore", { code }, "");
