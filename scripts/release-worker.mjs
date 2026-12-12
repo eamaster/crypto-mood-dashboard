@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { writeFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
@@ -35,13 +35,21 @@ if (!database.database_id) {
 
 // Keeping the generated config beside wrangler.toml preserves relative asset and migration paths.
 const config = resolve(".wrangler-release-" + randomUUID() + ".json");
+const secretsFile = resolve(".wrangler-push-" + randomUUID() + ".json");
 try {
   await writeFile(config, JSON.stringify(rawConfig), { flag: "wx" });
   wrangler(["deploy", "--dry-run", "--config", config]);
   wrangler(["d1", "migrations", "apply", database.binding, "--remote", "--config", config]);
-  wrangler(["deploy", "--config", config]);
+  const secrets = JSON.parse(wrangler(["secret", "list", "--config", config], true));
+  const deploy = ["deploy", "--config", config];
+  if (!secrets.some(secret => secret.name === "CHAT_PUSH_JWK")) {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    await writeFile(secretsFile, JSON.stringify({ CHAT_PUSH_JWK: JSON.stringify(privateKey.export({format:"jwk"})) }), {mode:0o600, flag:"wx"});
+    deploy.push("--secrets-file", secretsFile);
+  }
+  wrangler(deploy);
 } finally {
-  await rm(config, { force: true });
+  await Promise.all([config, secretsFile].map(file => rm(file, {force:true})));
 }
 
 const url = new URL(marketPath("bitcoin", "7D"), productionOrigin);

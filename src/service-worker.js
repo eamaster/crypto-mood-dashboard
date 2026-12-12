@@ -31,3 +31,19 @@ self.addEventListener("fetch", event => {
     event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(url.pathname)) || fetch(request)));
   }
 });
+
+self.addEventListener("push", event => {
+  event.waitUntil(self.registration.showNotification("Community chat", {
+    body: "New messages in Crypto Mood.", tag: "community-chat",
+    icon: base + "/icon-192.png"
+  }));
+});
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const url = new URL(base + "/chat", self.location.origin);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:"window", includeUncontrolled:true});
+    const chat = windows.find(client => new URL(client.url).pathname.replace(/\/$/,"") === url.pathname);
+    return chat ? chat.focus() : self.clients.openWindow(url.href);
+  })());
+});

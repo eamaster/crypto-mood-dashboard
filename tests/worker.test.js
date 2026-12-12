@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { generateKeyPairSync, verify } from "node:crypto";
+import { deliverNotifications } from "../src/worker/push";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { readFile, readdir } from "node:fs/promises";
 import { Miniflare } from "miniflare";
@@ -7,6 +9,8 @@ import { settings } from "../src/config/constants";
 import { maxBuyQuantity, orderCents, unitsPerCoin } from "../src/core/orders";
 import { forecast, valid } from "../src/worker/reasoning";
 
+const vapid = generateKeyPairSync("ec", {namedCurve:"prime256v1"});
+const pushKey = JSON.stringify(vapid.privateKey.export({format:"jwk"}));
 let mf, db, cookie, code;
 const origin = "https://dashboard.test";
 const call = (path, body, identity = cookie, ip = "local") =>
@@ -33,6 +37,7 @@ beforeAll(async () => {
     script: bundle.outputFiles[0].text,
     compatibilityDate: "2025-10-01",
     compatibilityFlags: ["nodejs_compat"],
+    bindings:{CHAT_PUSH_JWK:pushKey},
     kvNamespaces: ["RATE_LIMIT_KV"],
     d1Databases: ["DB"],
     outboundService: async (req) => {
@@ -276,6 +281,51 @@ it("exchanges emoji between guests, handles retries and rejects rapid or anonymo
   await db.prepare("DELETE FROM chat_messages WHERE id=?").bind(rows[0].id).run();
   expect((await (await call("/api/chat",undefined,other)).json()).at(-1).replyId).toBeNull();
 
+});
+it("keeps a unique public chat ID across messages and replies", async () => {
+  const peer = sessionCookie(await call("/api/guest/start", {}, ""));
+  const change = (handle, who) => call("/api/chat/handle", {handle}, who);
+  expect((await change("@Market_Reader",cookie)).status).toBe(200);
+  expect((await change("market_reader",peer)).status).toBe(409);
+  expect((await change("guest_fake",peer)).status).toBe(400);
+  const state = await (await call("/api/guest/me")).json();
+  expect(state.handle).toBe("market_reader");
+  const post = await call("/api/chat/send",{text:"Market note",key:crypto.randomUUID()});
+  const last = (await post.json()).at(-1);
+  expect(last.handle).toBe(state.handle);
+  const reply = await call("/api/chat/send",{text:"Thanks",replyTo:last.id,key:crypto.randomUUID()},peer);
+  expect((await reply.json()).at(-1).replyHandle).toBe(state.handle);
+});
+it("sends signed opt-in push for other members and retires expired endpoints", async () => {
+  const peer = sessionCookie(await call("/api/guest/start", {}, ""));
+  const endpoint = "https://fcm.googleapis.com/fcm/send/test-device";
+  const set = (action, url=endpoint) => call("/api/chat/notifications", {action,endpoint:url},peer);
+  expect((await set("on","https://example.org/test")).status).toBe(400);
+  expect((await set("on")).status).toBe(200);
+  expect((await (await set("status")).json()).active).toBe(true);
+  const env = {DB:db,CHAT_PUSH_JWK:pushKey};
+  let sends=0, status=201;
+  const dispatch=()=>deliverNotifications(env,Date.now(),async (url,options)=>{
+    sends++;
+    expect(url).toBe(endpoint);
+    const jwt=options.headers.Authorization.match(/t=([^,]+)/)[1].split(".");
+    expect(JSON.parse(Buffer.from(jwt[1],"base64url")).aud).toBe(new URL(endpoint).origin);
+    expect(verify("sha256", Buffer.from(jwt.slice(0,2).join(".")),{key:vapid.publicKey,dsaEncoding:"ieee-p1363"},Buffer.from(jwt[2],"base64url"))).toBe(true);
+    return new Response(null,{status});
+  });
+  await call("/api/chat/send",{text:"Own post",key:crypto.randomUUID()},peer);
+  await dispatch();
+  expect(sends).toBe(0);
+  async function otherPost(){
+    const other=sessionCookie(await call("/api/guest/start", {}, ""));
+    await call("/api/chat/send",{text:"Other post",key:crypto.randomUUID()},other);
+  }
+  await otherPost(); await dispatch(); await dispatch();
+  expect(sends).toBe(1);
+  status=410; await otherPost(); await dispatch();
+  expect((await (await set("status")).json()).active).toBe(false);
+  await set("on"); await set("off"); await otherPost(); await dispatch();
+  expect(sends).toBe(2);
 });
 it("rotates credentials on recovery and enforces cached blocks", async () => {
   const res = await call("/api/guest/restore", { code }, "");

@@ -71,8 +71,8 @@
     </article>
     <article>
       <small>Latest pattern</small><strong
-        >{s.ta.patterns.join(" · ") || "None detected"}</strong
-      ><span>{frames[s.frame].minutes} minute candles</span>
+        >{s.ta.latestPattern?.names.join(" · ") || "No match in this view"}</strong
+      ><span>{#if s.ta.latestPattern}Candle opened {new Date(s.ta.latestPattern.time).toLocaleString()} · {/if}{frames[s.frame].minutes} minute candles</span>
     </article>
   </div>
   <div class="market-grid">

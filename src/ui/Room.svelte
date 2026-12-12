@@ -1,16 +1,28 @@
 <script>
   import { onMount, tick } from "svelte";
-  import { api } from "./state";
+  import { api, loadGuest } from "./state";
   import { community } from "../config/community";
   import { emojiGroups } from "../config/emoji";
-  export let memberId;
+  import ChatNotifications from "./ChatNotifications.svelte";
+  export let memberId, publicHandle;
+  let editing = false, chosen = "", handleIssue = "", saving = false;
+  const handle = name => "@" + name;
+  async function saveHandle() {
+    if (saving) return;
+    saving = true; handleIssue = "";
+    try {
+      await api("/api/chat/handle", {handle:chosen});
+      await loadGuest(); await poll(); editing=false;
+    } catch (e) { handleIssue=e.message; }
+    finally { saving=false; }
+  }
   let replying = null,
     picker = false,
     details = false,
     searchOpen = false;
   let query = "",
     group = Object.keys(emojiGroups)[0];
-  const handle = (id) => "Trader #" + id;
+
   const time = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
@@ -20,13 +32,11 @@
     day: "numeric",
     year: "numeric",
   });
-  $: participants = [
-    ...new Set([memberId, ...messages.map((m) => m.memberId)]),
-  ];
+  $: participants = new Map([...messages.map(m => [m.memberId, m.handle]), [memberId, publicHandle]]);
   $: visible = messages.filter(
     (m) =>
       !query.trim() ||
-      (handle(m.memberId) + " " + m.message)
+      (handle(m.handle) + " " + m.message)
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
@@ -149,13 +159,19 @@
     <div class="room-identity">
       <span class="avatar self">#</span>
       <div>
-        <small>Your public ID</small><strong>{handle(memberId)}</strong>
+        <small>Your public ID</small><strong>{handle(publicHandle)}</strong>
       </div>
     </div>
+    <button on:click={()=>{editing=!editing; chosen=publicHandle;handleIssue="";}}>Edit public ID</button>
+    {#if editing}<form on:submit|preventDefault={saveHandle}>
+      <label>Public chat ID<input bind:value={chosen} pattern={community.usernamePattern} required /></label>
+      <button disabled={saving}>Save ID</button><small role="status">{handleIssue}</small>
+    </form>{/if}
+    <ChatNotifications />
     <h3>Recent participants</h3>
     <ul>
-      {#each participants as id}<li>
-          <span class="avatar">{String(id).slice(-2)}</span>{handle(id)}
+      {#each Array.from(participants) as [id,name]}<li>
+          <span class="avatar">{name.slice(0,2).toUpperCase()}</span>{handle(name)}
           {id === memberId ? "· You" : ""}
         </li>{/each}
     </ul>
@@ -209,9 +225,9 @@
             {date.format(m.created)}
           </div>{/if}
         <article class:own={m.mine} class="bubble">
-          <strong>{handle(m.memberId)}{m.mine ? " · You" : ""}</strong>
+          <strong>{handle(m.handle)}{m.mine ? " · You" : ""}</strong>
           {#if m.replyId}<blockquote>
-              <b>{handle(m.replyMember)}</b><span dir="auto">{m.replyText}</span
+              <b>{handle(m.replyHandle)}</b><span dir="auto">{m.replyText}</span
               >
             </blockquote>{/if}
           <p dir="auto">{m.message}</p>
@@ -222,7 +238,7 @@
             <button
               disabled={sending}
               on:click={() => reply(m)}
-              aria-label={"Reply to " + handle(m.memberId)}>↩ Reply</button
+              aria-label={"Reply to " + handle(m.handle)}>↩ Reply</button
             >
           </div>
         </article>
@@ -243,7 +259,7 @@
         </div>{/if}
       {#if replying}<div class="reply-preview">
           <div>
-            <strong>Reply to {handle(replying.memberId)}</strong><span
+            <strong>Reply to {handle(replying.handle)}</strong><span
               >{replying.message}</span
             >
           </div>
@@ -312,6 +328,8 @@
     overflow: hidden;
     background: var(--panel);
   }
+  .room-sidebar {overflow-wrap:anywhere;}
+  .room-sidebar input {max-width:100%;}
   .room-sidebar {
     padding: 1.25rem;
     border-inline-end: 1px solid var(--line);

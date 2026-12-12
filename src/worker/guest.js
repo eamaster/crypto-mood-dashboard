@@ -4,6 +4,7 @@ import { indicators } from "../core/analysis";
 
 import { unitsPerCoin, orderCents } from "../core/orders";
 import { hash, identity, sessionResult } from "./identity";
+import { subscriptions } from "./push";
 import { room } from "./chat";
 import { community } from "../config/community";
 const uuid = () => crypto.randomUUID();
@@ -31,8 +32,8 @@ export async function account(request, env, path, body, coin, frame) {
   const guest =
     token &&
     (await q(
-      `SELECT g.id,g.streak,g.username,m.number AS memberId,?1 AS session
-       FROM guests g JOIN room_members m ON m.guest=g.id
+      `SELECT g.id,g.streak,g.username,m.number AS memberId,h.handle,?1 AS session
+       FROM guests g JOIN room_members m ON m.guest=g.id JOIN chat_handles h ON h.member=m.number
        WHERE g.id IN (SELECT id FROM guests WHERE session=?1 UNION ALL
                       SELECT guest FROM device_sessions WHERE token=?1 AND expires>?2)`,
       tokenHash, Date.now(),
@@ -57,6 +58,15 @@ export async function account(request, env, path, body, coin, frame) {
     return identity(db, request, path, body, guest);
   if (!guest && path === "/api/guest/me") return null;
   if (!guest) throw new Fault(401, "Start a guest session first.");
+  if (path === "/api/chat/handle") {
+    const handle = typeof body.handle === "string" ? body.handle.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!new RegExp("^" + community.usernamePattern + "$").test(handle) || handle.startsWith("guest_"))
+      throw new Fault(400, "Use 3–32 letters, numbers or underscores. The guest_ prefix is reserved.");
+    const row = await q("UPDATE OR IGNORE chat_handles SET handle=? WHERE member=? RETURNING handle",handle,guest.memberId).first();
+    if (!row) throw new Fault(409, "That public ID is taken.");
+    return row;
+  }
+  if (path === "/api/chat/notifications") return subscriptions(q, env, guest, body);
   if (path.startsWith("/api/chat")) return room(q, guest, body, request.method === "POST");
   const id = guest.id;
   if (path === "/api/guest/start") return { active: true };
@@ -157,8 +167,8 @@ export async function account(request, env, path, body, coin, frame) {
     const s = await snapshot(env, coin, frame);
     if (path.endsWith("pattern")) {
       if (
-        s.candles.at(-1).time !== body.time ||
-        !s.ta.patterns.includes(body.pattern)
+        !s.ta.latestPattern || s.ta.latestPattern.time !== body.time ||
+        !s.ta.latestPattern.names.includes(body.pattern)
       )
         throw new Fault(409, "The pattern has changed.");
       await reward(
@@ -287,6 +297,7 @@ export async function account(request, env, path, body, coin, frame) {
   return {
     username: guest.username,
     memberId: guest.memberId,
+    handle: guest.handle,
     alias: id.slice(0, 8),
     cash: wallet.cash / 100,
     equity,

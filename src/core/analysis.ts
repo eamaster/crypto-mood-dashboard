@@ -29,14 +29,25 @@ export function patterns(c: Candle, prior?: Candle) {
   return found;
 }
 
-export function indicators(candles: Candle[]) {
+export function indicators(candles: Candle[], visibleCount = candles.length) {
+  let latestPattern: { time: number; names: string[] } | null = null;
+  let currentPatterns: string[] = [];
+  for (let i = candles.length - 1; i >= Math.max(0, candles.length - visibleCount); i--) {
+    const names = patterns(candles[i], candles[i - 1]);
+    if (i === candles.length - 1) currentPatterns = names;
+    if (names.length) {
+      latestPattern = { time: candles[i].time, names };
+      break;
+    }
+  }
   const closes = candles.map((c) => c.close);
   return {
     rsi: rsiWilder(closes),
     sma20: sma(closes, 20),
     sma50: sma(closes, 50),
     bands: bollinger(closes),
-    patterns: candles.length ? patterns(candles.at(-1)!, candles.at(-2)) : [],
+    patterns: currentPatterns,
+    latestPattern,
   };
 }
 
