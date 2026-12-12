@@ -1,5 +1,5 @@
 <script>
-  import ChatIdentity from "../../ui/ChatIdentity.svelte";
+  import PracticeAccount from "../../ui/PracticeAccount.svelte";
   import { page } from "$app/stores";
   import { base } from "$app/paths";
   import { WORKER_URL } from "../../lib/config";
@@ -48,12 +48,11 @@
 </script>
 
 <svelte:head><title>Account · Crypto Mood</title></svelte:head>
-<section class="surface community-panel">
+<section class="surface community-panel" class:wide={!!$guest?.username}>
   <h1>Account</h1>
   {#if base}<a href={WORKER_URL + "/account"}>Open secure account page</a>
   {:else if $guest?.username}
-    <p>Signed in as <strong>{$guest.username}</strong></p>
-    <ChatIdentity />
+    {#key $guest.memberId}<PracticeAccount user={$guest}/>{/key}
     <button disabled={working} on:click={() => submit("logout")}
       >Sign out</button
     >
@@ -129,3 +128,5 @@
   {/if}
   <p role="status">{feedback}</p>
 </section>
+
+<style>.wide{max-width:68rem}</style>

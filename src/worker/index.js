@@ -1,3 +1,5 @@
+import {settleCheckouts} from "./checkout";
+import {runRules} from "./practice";
 import { frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, news, quote, series, snapshot } from "./market";
 import { account, evaluate } from "./guest";
@@ -20,7 +22,7 @@ const routes = new Map(
       "/api/market",
       "/api/ta",
       "/api/ai/predict",
-      "/api/guest/me",
+      "/api/guest/me", "/api/guest/practice",
       "/api/chat",
       spaceRoutes.list,
       "/api/chat/inbox",
@@ -34,7 +36,7 @@ const routes = new Map(
       "/ai-analysis",
       "/ai-explain",
       "/ai-analysis-enhanced",
-      "/api/guest/start",
+      "/api/guest/start", "/api/guest/practice/profile","/api/guest/practice/checkout", "/api/guest/practice/redeem", "/api/guest/practice/rule",
       "/api/guest/restore",
       "/api/guest/save",
       "/api/guest/login",
@@ -250,6 +252,6 @@ export default {
     }
   },
   scheduled(event, env, ctx) {
-    ctx.waitUntil(Promise.all([evaluate(env, event.scheduledTime), deliverNotifications(env, event.scheduledTime)]));
+    ctx.waitUntil(Promise.all([settleCheckouts(env,event.scheduledTime),runRules(env,event.scheduledTime),evaluate(env, event.scheduledTime), deliverNotifications(env, event.scheduledTime)]));
   },
 };

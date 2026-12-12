@@ -1,7 +1,8 @@
+import {checkout,settleCheckouts} from "../src/worker/checkout";
 // @vitest-environment node
 import { generateKeyPairSync, verify } from "node:crypto";
 import { deliverNotifications } from "../src/worker/push";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { readFile, readdir } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { build } from "esbuild";
@@ -130,7 +131,7 @@ it("fits a fractional buy within the cash balance at the quoted execution price"
   order.quantity = max;
   expect((await call("/api/portfolio/trade", order, identity)).status).toBe(200);
   const wallet = await (await call("/api/portfolio", undefined, identity)).json();
-  expect(wallet.cash).toBe(settings.startingCash - orderCents("buy", max, price) / 100);
+  expect(wallet.cash).toBeCloseTo(settings.startingCash - orderCents("buy", max, price) / 100, 8);
   expect(wallet.holdings[0].quantity).toBe(max);
 });
 it("books idempotent orders, enforces available balances, and settles average cost", async () => {
@@ -177,10 +178,10 @@ it("books idempotent orders, enforces available balances, and settles average co
     ).status,
   ).toBe(200);
   const state = await (await call("/api/portfolio")).json();
-  expect(state.equity).toBe(10040);
-  expect(state.cash).toBe(9920);
-  expect(state.realized).toBe(20);
-  expect(state.unrealized).toBe(20);
+  expect(state.equity).toBeCloseTo(10039.68);
+  expect(state.cash).toBeCloseTo(9919.68);
+  expect(state.realized).toBeCloseTo(19.78);
+  expect(state.unrealized).toBeCloseTo(19.90);
   expect(state.history).toHaveLength(2);
   await call("/api/points/checkin", {});
 });
@@ -432,7 +433,7 @@ it("books and replays cash buys and sells against the same paper ledger", async 
   const fill = await response.json();
   expect(fill.amount).toBe(123.45);
   const {price}=await (await call("/price?coin=bitcoin",undefined,user,"cash")).json();
-  expect(fill.quantity).toBeCloseTo(fill.amount/price,7);
+  expect(orderCents("buy",fill.quantity,price)).toBe(buy.cashCents);
   expect(await (await trade(buy)).json()).toEqual(fill);
   expect((await trade({...buy, cashCents:14567})).status).toBe(409);
   expect((await trade({...buy, quantity:1})).status).toBe(400);
@@ -470,4 +471,65 @@ it("isolates group discussions, restricts publishing and persists feed subscript
   expect((await request("/api/chat/spaces/membership",{id:feed.id,join:true},reader)).status).toBe(200);
   expect((await directory()).feeds.find(f=>f.id===feed.id).joined).toBe(true);
   expect((await request("/api/chat/send",{text:"news",key:crypto.randomUUID(),space:feed.id},reader)).status).toBe(403);
+});
+
+it("redeems once, keeps lifetime rank, isolates profiles, and executes an armed paper rule once",async()=>{
+  const req=(path,body,session)=>call(path,body,session,"practice");
+  const guest=sessionCookie(await req("/api/guest/start",{},""));
+  const root="/api/guest/practice";
+  expect((await req(root,undefined,guest)).status).toBe(403);
+  const saved=await req("/api/guest/save",{username:"practice_tester",password:"practice test passphrase"},guest);
+  const session=sessionCookie(saved);
+  const rule={coin:"bitcoin",side:"buy",threshold:999999,cents:1000};
+  expect((await req(root+"/rule",rule,session)).status).toBe(403);
+  expect((await req(root+"/redeem",{},session)).status).toBe(409);
+  const id=(await db.prepare("SELECT id FROM guests WHERE username='practice_tester'").first()).id;
+  await db.prepare("INSERT INTO rewards VALUES(?,?,?)").bind(id,"fixture",37).run();
+  const profile={name:"Sample User",country:"MY",avatar:""};
+  const result=await (await req(root+"/profile",profile,session)).json();
+  expect(result.profile).toEqual(profile);
+  expect((await req(root+"/checkout",{},session)).status).toBe(503);
+  const pass=await (await req(root+"/redeem",{},session)).json();
+  expect(pass.available).toBe(12);
+  expect((await req(root+"/redeem",{},session)).status).toBe(409);
+  expect((await req(root+"/rule",rule,session)).status).toBe(200);
+  const worker=await mf.getWorker();
+  for(let i=0;i<2;i++) await worker.scheduled({scheduledTime:Date.now()});
+  const portfolio=await (await req("/api/portfolio",undefined,session)).json();
+  expect(portfolio.points).toBe(37);
+  expect(portfolio.history).toHaveLength(1);
+  expect(portfolio.history[0]).toMatchObject({automated:1,amount:1000,fee:1});
+  expect((await (await req(root,undefined,session)).json()).rule.state).toBe("filled");
+  await req(root+"/rule",rule,session);
+  await req(root+"/rule",{stop:true},session);
+  await worker.scheduled({scheduledTime:Date.now()});
+  expect((await (await req(root,undefined,session)).json()).rule.state).toBe("stopped");
+});
+
+it("verifies sandbox payment ownership, amount and settlement exactly once",async()=>{
+  const who=(await db.prepare("SELECT id FROM guests WHERE username='practice_tester'").first()).id;
+  await db.prepare("UPDATE practice_access SET expires=0 WHERE guest=?").bind(who).run();
+  const env={DB:db,CRYPTOPAY_TEST_KEY:"sk_test_fixture",PRACTICE_PASS_USD_CENTS:"450"};
+  let id,amount=451;
+  const remote=vi.spyOn(globalThis,"fetch").mockImplementation(async(url,opts)=>{
+    if(opts?.method==="POST"){
+      id=opts.body.get("order_id");
+      return Response.json({id:"pay-fixture",payment_url:"https://js.crypto.com/test"});
+    }
+    return Response.json({id:"pay-fixture",order_id:id,status:"succeeded",currency:"USD",amount});
+  });
+  try{
+    expect((await checkout(env,who,origin)).url).toBe("https://js.crypto.com/test");
+    expect((await checkout(env,who,origin)).url).toBe("https://js.crypto.com/test");
+    const now=Date.now();
+    await settleCheckouts(env,now);
+    const expires=async()=>(await db.prepare("SELECT expires FROM practice_access WHERE guest=?").bind(who).first()).expires;
+    expect(await expires()).toBe(0);
+    amount=450;
+    await settleCheckouts(env,now+1);
+    const end=await expires();
+    expect(end).toBeGreaterThan(now);
+    await settleCheckouts(env,now+2);
+    expect(await expires()).toBe(end);
+  }finally{remote.mockRestore();}
 });

@@ -14,6 +14,7 @@
   import {
     maxBuyQuantity,
     orderCents,
+    fillCosts,
     unitsPerCoin,
     quantityForCash,
   } from "../core/orders";
@@ -193,6 +194,7 @@
       {SUPPORTED_COINS[$coin].symbol} · {side === "buy" ? "cost" : "proceeds"}: {money(
         amount / 100,
       )}
+      · includes {money(fillCosts(side,quantity,tick.price).fee/100)} paper commission
     </p>{/if}
   {#if quoteError}<p>
       {quoteError}

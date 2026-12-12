@@ -92,8 +92,8 @@
       >{/each}</select
   >
   {#if $guest}<a class="pill" href={base + "/wallet"}
-      >{money($guest.cash)} · {$guest.points} pts</a
-    ><a class="pill" href={base + "/account"}>Account</a>{:else}<button disabled={working} on:click={() => login()}
+      >{money($guest.cash)}</a
+    ><a class="pill" href={base + "/account"}>Account · {$guest.points} pts</a>{:else}<button disabled={working} on:click={() => login()}
       >Start as Guest</button
     ><a class="pill" href={base + "/account"}>Sign in</a>{/if}
   </div>
