@@ -2,7 +2,7 @@ import { settings, frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, quote, snapshot, series } from "./market";
 import { indicators } from "../core/analysis";
 
-import { unitsPerCoin, orderCents } from "../core/orders";
+import { unitsPerCoin, orderCents, quantityForCash } from "../core/orders";
 import { hash, identity, sessionResult } from "./identity";
 import { subscriptions } from "./push";
 import { room } from "./chat";
@@ -101,41 +101,36 @@ export async function account(request, env, path, body, coin, frame) {
     return { checkedIn: true };
   }
   if (path === "/api/portfolio/trade") {
-    const { quantity, side, key } = body;
-    if (
-      !["buy", "sell"].includes(side) ||
-      !Number.isFinite(quantity) ||
-      quantity <= 0 ||
-      typeof key !== "string" ||
-      !/^[0-9a-f-]{36}$/.test(key)
-    )
-      throw new Fault(400, "Invalid paper order.");
+    const { side, key, cashCents } = body;
+    const cashOrder = cashCents !== undefined;
+    if (!["buy","sell"].includes(side) || typeof key !== "string" || !/^[0-9a-f-]{36}$/.test(key) ||
+        (cashOrder ? body.quantity !== undefined || !Number.isSafeInteger(cashCents) || cashCents <= 0
+                   : !Number.isFinite(body.quantity) || body.quantity <= 0))
+      throw new Fault(400, "Enter a positive cash amount or coin quantity.");
+    const receipt = () => q(
+      "SELECT t.*,b.cents FROM trades t LEFT JOIN trade_budgets b USING(guest,id) WHERE t.guest=? AND t.id=?", id,key
+    ).first();
+    function confirm(row) {
+      if (!row || row.coin !== coin || row.side !== side || row.cents !== (cashCents ?? null) ||
+          (!cashOrder && row.units / unitsPerCoin !== body.quantity))
+        throw new Fault(409, "Order key already used.");
+      return {booked:true, quantity:row.units / unitsPerCoin, amount:row.amount / 100};
+    }
+    const existing = await receipt();
+    if (existing) return confirm(existing);
+    const { price } = await quote(env, coin);
+    const quantity = cashOrder ? quantityForCash(side,cashCents,price) : body.quantity;
     const units = Math.round(quantity * unitsPerCoin);
     if (!Number.isSafeInteger(units) || units / unitsPerCoin !== quantity)
-      throw new Fault(400, "Use up to eight decimal places.");
-    const existing = await q(
-      "SELECT * FROM trades WHERE guest=? AND id=?",
-      id,
-      key,
-    ).first();
-    if (existing) {
-      if (
-        existing.coin !== coin ||
-        existing.side !== side ||
-        existing.units !== units
-      )
-        throw new Fault(409, "Order key already used.");
-      return { booked: true };
-    }
-    const { price } = await quote(env, coin),
-      amount = orderCents(side, quantity, price);
+      throw new Fault(400, "Use up to eight decimal places within the supported order range.");
+    const amount = orderCents(side, quantity, price);
     if (!Number.isSafeInteger(amount) || amount <= 0)
       throw new Fault(400, "Order must be worth at least one cent.");
     // Cost basis is read inside the write transaction. CHECK constraints roll back oversells and overdrafts.
     try {
       await db.batch([
         q(
-          `INSERT INTO trades SELECT ?,?,?,?,?,?,?,CASE WHEN ?='sell' THEN COALESCE(
+          `INSERT INTO trades(guest,id,coin,side,units,price,amount,basis,created) SELECT ?,?,?,?,?,?,?,CASE WHEN ?='sell' THEN COALESCE(
         (SELECT round(basis * (1.0 * ? / units)) FROM positions WHERE guest=? AND coin=?),0) ELSE ? END,?
         ON CONFLICT(guest,id) DO NOTHING`,
           id,
@@ -152,6 +147,7 @@ export async function account(request, env, path, body, coin, frame) {
           amount,
           Date.now(),
         ),
+        ...(cashOrder ? [q("INSERT INTO trade_budgets SELECT ?,?,? WHERE changes()=1",id,key,cashCents)] : []),
         reward(db, id, "first-trade", settings.points.firstTrade),
       ]);
     } catch (error) {
@@ -161,7 +157,7 @@ export async function account(request, env, path, body, coin, frame) {
           : "This sell exceeds your available holdings. Reduce the quantity.");
       throw error;
     }
-    return { booked: true };
+    return confirm(await receipt());
   }
   if (path === "/api/points/pattern" || path === "/api/points/predict") {
     const s = await snapshot(env, coin, frame);

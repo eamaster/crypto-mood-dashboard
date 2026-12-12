@@ -2,8 +2,12 @@ import { community } from "../config/community";
 import { SUPPORTED_COINS } from "../config/constants";
 import { Fault } from "./market";
 
+import { spaces, spaceThread } from "./spaces";
+import { spaceRoutes } from "../config/spaces";
+
 export async function room(q, guest, body, path, url) {
   const self = guest.memberId;
+  if (Object.values(spaceRoutes).includes(path)) return spaces(q,self,path,body,url);
   if (path === "/api/chat/member") {
     const name = (url.searchParams.get("handle") || "")
       .trim()
@@ -36,6 +40,9 @@ export async function room(q, guest, body, path, url) {
   }
   const address = body.peer ?? url.searchParams.get("peer");
   let thread = "";
+  const space = body.space ?? url.searchParams.get("space");
+  if (space != null && address != null) throw new Fault(400,"Select one conversation.");
+  if (space != null) thread = await spaceThread(q,self,space,path !== "/api/chat");
   if (address != null) {
     const peer =
       typeof address === "number" || /^\d+$/.test(address)

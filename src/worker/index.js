@@ -6,6 +6,8 @@ import { analyzeSentimentWithKeywords, headlineLimit } from "../core/headlines";
 import { deliverNotifications } from "./push";
 import { countRequest, currentMinute } from "./request-window";
 
+import { spaceRoutes } from "../config/spaces";
+
 const routes = new Map(
   Object.entries({
     GET: [
@@ -20,6 +22,7 @@ const routes = new Map(
       "/api/ai/predict",
       "/api/guest/me",
       "/api/chat",
+      spaceRoutes.list,
       "/api/chat/inbox",
       "/api/chat/member",
       "/api/portfolio",
@@ -36,6 +39,7 @@ const routes = new Map(
       "/api/guest/save",
       "/api/guest/login",
       "/api/guest/logout",
+      spaceRoutes.create, spaceRoutes.membership,
       "/api/chat/send",
       "/api/chat/edit",
       "/api/chat/delete",

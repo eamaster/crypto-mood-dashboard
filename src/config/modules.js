@@ -8,7 +8,7 @@ export const modules = {
   },
   portfolio: {
     title: "Portfolio tracker",
-    detail: "Paper orders, allocation and trade history",
+    detail: "Exchange virtual USDT and crypto, track allocation and review fills",
     group: "Trading workspace",
     nav: "Portfolio",
   },
@@ -26,7 +26,7 @@ export const modules = {
   },
   chat: {
     title: "Trading conversations",
-    detail: "Discuss assets on the Market floor or message a member",
+    detail: "Market floor, groups, broadcast channels, coin news and direct messages",
     group: "Trading workspace",
     nav: "Chat",
   },

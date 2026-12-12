@@ -7,6 +7,14 @@
   import { SUPPORTED_COINS } from "../config/constants";
   import ChatIdentity from "./ChatIdentity.svelte";
   import ChatNotifications from "./ChatNotifications.svelte";
+  import SpaceDirectory from "./SpaceDirectory.svelte";
+  import NewsChannel from "./NewsChannel.svelte";
+  $: threadAddress = target?.kind
+    ? { space: target.id }
+    : target
+      ? { peer: target.id }
+      : {};
+  $: canPost = !target?.kind || target.kind === "group" || target.owned;
   export let memberId, publicHandle;
   const handle = (name) => "@" + name;
   let target = null,
@@ -39,6 +47,11 @@
     const previous = drafts.get(person?.id ?? 0);
     draft = previous?.text || "";
     attach = previous?.attach || false;
+    await tick();
+    if (person?.kind === "news") {
+      loading = false;
+      return;
+    }
     await update();
   }
   async function findMember() {
@@ -73,7 +86,7 @@
       await api("/api/chat/delete", {
         id: m.id,
         revision: m.edited,
-        peer: target?.id,
+        ...threadAddress,
       });
       removing = null;
       await update();
@@ -152,13 +165,16 @@
         ? await api(modifying ? "/api/chat/edit" : "/api/chat/send", {
             id: modifying?.id,
             revision: modifying?.edited,
-            peer: target?.id,
+            ...threadAddress,
             asset: attach ? $coin : null,
             text: draft,
             key: pendingKey,
             replyTo: replying?.id,
           })
-        : await api("/api/chat" + (target ? "?peer=" + target.id : ""));
+        : await api(
+            "/api/chat" +
+              (target ? "?" + new URLSearchParams(threadAddress) : ""),
+          );
       if (!active || revision !== version) return;
       const follow =
         post ||
@@ -188,7 +204,8 @@
     }
   }
   async function poll() {
-    if (polling || sending || document.hidden) return;
+    if (polling || sending || document.hidden || target?.kind === "news")
+      return;
     polling = true;
     try {
       await update();
@@ -246,6 +263,11 @@
       disabled={sending}
       on:click={() => selectThread(null)}># Market floor</button
     >
+    <SpaceDirectory
+      open={selectThread}
+      current={target?.id}
+      disabled={sending}
+    />
     <h3>Direct messages</h3>
     <form class="lookup" on:submit|preventDefault={findMember}>
       <input
@@ -294,18 +316,30 @@
   <div class="conversation">
     <header class="room-heading">
       <span class="avatar room-icon" aria-hidden="true"
-        >{target ? target.handle.slice(0, 2).toUpperCase() : "↗"}</span
+        >{target?.kind
+          ? "#"
+          : target
+            ? target.handle.slice(0, 2).toUpperCase()
+            : "↗"}</span
       >
       <div>
-        <h1>{target ? "@" + target.handle : "Market floor"}</h1>
+        <h1>
+          {target?.title || (target ? "@" + target.handle : "Market floor")}
+        </h1>
         <small
           >{error
             ? "Reconnecting…"
             : loading
               ? "Connecting…"
-              : target
-                ? "Private conversation"
-                : "Community chat · Paper trading"}</small
+              : target?.kind
+                ? target.kind === "group"
+                  ? "Group discussion"
+                  : target.kind === "news"
+                    ? "News feed"
+                    : "Broadcast channel"
+                : target
+                  ? "Private conversation"
+                  : "Community chat · Paper trading"}</small
         >
       </div>
       <button
@@ -313,159 +347,172 @@
         aria-expanded={details}
         on:click={() => (details = !details)}>Chats</button
       >
-      <button
-        aria-expanded={searchOpen}
-        on:click={() => {
-          searchOpen = !searchOpen;
-          query = "";
-        }}>Search</button
-      >
-    </header>
-    {#if searchOpen}<input
-        class="room-search"
-        type="search"
-        aria-label="Search recent messages or trader IDs"
-        placeholder="Search recent messages or trader IDs"
-        bind:value={query}
-      />{/if}
-    <!-- The history is focusable for keyboard scrolling. -->
-    <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-    <div
-      class="conversation-feed"
-      role="region"
-      aria-label="Recent messages"
-      tabindex="0"
-      bind:this={feed}
-    >
-      {#each visible as m, i (m.id)}
-        {#if !i || date.format(m.created) !== date.format(visible[i - 1].created)}<div
-            class="date-marker"
-          >
-            {date.format(m.created)}
-          </div>{/if}
-        <article class:own={m.mine} class="bubble">
-          <strong>{handle(m.handle)}{m.mine ? " · You" : ""}</strong>
-          {#if m.replyId}<blockquote>
-              <b>{handle(m.replyHandle)}</b><span dir="auto">{m.replyText}</span
-              >
-            </blockquote>{/if}
-          {#if m.asset}<a
-              class="asset-tag"
-              href={base + "/portfolio"}
-              on:click={() => coin.set(m.asset)}
-              >{SUPPORTED_COINS[m.asset]?.symbol} · Paper trade ↗</a
-            >{/if}
-          <p dir="auto">{m.message}</p>
-          <div class="bubble-foot">
-            <time datetime={new Date(m.created).toISOString()}
-              >{time.format(m.created)}</time
-            >
-            {#if m.edited}<small>Edited</small>{/if}
-            {#if m.mine}
-              <button disabled={sending} on:click={() => edit(m)}>Edit</button>
-              {#if removing === m.id}<button
-                  disabled={sending}
-                  on:click={() => remove(m)}>Confirm delete</button
-                ><button on:click={() => (removing = null)}>Keep</button>
-              {:else}<button
-                  disabled={sending}
-                  on:click={() => (removing = m.id)}>Delete</button
-                >{/if}
-            {/if}
-            <button
-              disabled={sending}
-              on:click={() => reply(m)}
-              aria-label={"Reply to " + handle(m.handle)}>↩ Reply</button
-            >
-          </div>
-        </article>
-      {:else}<p class="room-empty">
-          {query
-            ? "No matching messages."
-            : loading
-              ? "Loading messages…"
-              : error
-                ? "Waiting for connection."
-                : "Send the first message."}
-        </p>{/each}
-    </div>
-    <form class="composer" on:submit|preventDefault={send}>
-      {#if sendError || error}<div role="status">
-          {sendError ||
-            "Connection interrupted. Your conversation will refresh automatically."}
-        </div>{/if}
-      {#if modifying}<div class="reply-preview">
-          Editing your message <button
-            type="button"
-            on:click={() => {
-              modifying = null;
-              draft = "";
-            }}>Cancel edit</button
-          >
-        </div>
-      {:else}<label class="ticker-toggle"
-          ><input type="checkbox" bind:checked={attach} disabled={sending} />
-          Discuss {SUPPORTED_COINS[$coin].symbol}</label
+      {#if target?.kind !== "news"}<button
+          aria-expanded={searchOpen}
+          on:click={() => {
+            searchOpen = !searchOpen;
+            query = "";
+          }}>Search</button
         >{/if}
-      {#if replying}<div class="reply-preview">
-          <div>
-            <strong>Reply to {handle(replying.handle)}</strong><span
-              >{replying.message}</span
+    </header>
+    {#if target?.kind === "news"}{#key target.id}<NewsChannel
+          asset={target.coin}
+        />{/key}{:else}
+      {#if searchOpen}<input
+          class="room-search"
+          type="search"
+          aria-label="Search recent messages or trader IDs"
+          placeholder="Search recent messages or trader IDs"
+          bind:value={query}
+        />{/if}
+      <!-- The history is focusable for keyboard scrolling. -->
+      <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+      <div
+        class="conversation-feed"
+        role="region"
+        aria-label="Recent messages"
+        tabindex="0"
+        bind:this={feed}
+      >
+        {#each visible as m, i (m.id)}
+          {#if !i || date.format(m.created) !== date.format(visible[i - 1].created)}<div
+              class="date-marker"
+            >
+              {date.format(m.created)}
+            </div>{/if}
+          <article class:own={m.mine} class="bubble">
+            <strong>{handle(m.handle)}{m.mine ? " · You" : ""}</strong>
+            {#if m.replyId}<blockquote>
+                <b>{handle(m.replyHandle)}</b><span dir="auto"
+                  >{m.replyText}</span
+                >
+              </blockquote>{/if}
+            {#if m.asset}<a
+                class="asset-tag"
+                href={base + "/portfolio"}
+                on:click={() => coin.set(m.asset)}
+                >{SUPPORTED_COINS[m.asset]?.symbol} · Paper trade ↗</a
+              >{/if}
+            <p dir="auto">{m.message}</p>
+            <div class="bubble-foot">
+              <time datetime={new Date(m.created).toISOString()}
+                >{time.format(m.created)}</time
+              >
+              {#if m.edited}<small>Edited</small>{/if}
+              {#if m.mine}
+                <button disabled={sending} on:click={() => edit(m)}>Edit</button
+                >
+                {#if removing === m.id}<button
+                    disabled={sending}
+                    on:click={() => remove(m)}>Confirm delete</button
+                  ><button on:click={() => (removing = null)}>Keep</button>
+                {:else}<button
+                    disabled={sending}
+                    on:click={() => (removing = m.id)}>Delete</button
+                  >{/if}
+              {/if}
+              {#if canPost}<button
+                  disabled={sending}
+                  on:click={() => reply(m)}
+                  aria-label={"Reply to " + handle(m.handle)}>↩ Reply</button
+                >{/if}
+            </div>
+          </article>
+        {:else}<p class="room-empty">
+            {query
+              ? "No matching messages."
+              : loading
+                ? "Loading messages…"
+                : error
+                  ? "Waiting for connection."
+                  : canPost
+                    ? "Send the first message."
+                    : "No posts yet."}
+          </p>{/each}
+      </div>
+      {#if canPost}<form class="composer" on:submit|preventDefault={send}>
+          {#if sendError || error}<div role="status">
+              {sendError ||
+                "Connection interrupted. Your conversation will refresh automatically."}
+            </div>{/if}
+          {#if modifying}<div class="reply-preview">
+              Editing your message <button
+                type="button"
+                on:click={() => {
+                  modifying = null;
+                  draft = "";
+                }}>Cancel edit</button
+              >
+            </div>
+          {:else}<label class="ticker-toggle"
+              ><input
+                type="checkbox"
+                bind:checked={attach}
+                disabled={sending}
+              />
+              Discuss {SUPPORTED_COINS[$coin].symbol}</label
+            >{/if}
+          {#if replying}<div class="reply-preview">
+              <div>
+                <strong>Reply to {handle(replying.handle)}</strong><span
+                  >{replying.message}</span
+                >
+              </div>
+              <button
+                type="button"
+                disabled={sending}
+                aria-label="Cancel reply"
+                on:click={() => {
+                  replying = null;
+                  pendingKey = "";
+                }}>×</button
+              >
+            </div>{/if}
+          {#if picker}<section class="emoji-picker" aria-label="Emoji picker">
+              <div class="emoji-tabs">
+                {#each Object.keys(emojiGroups) as category}<button
+                    type="button"
+                    aria-pressed={group === category}
+                    on:click={() => (group = category)}>{category}</button
+                  >{/each}
+              </div>
+              <div class="emoji-grid">
+                {#each emojiGroups[group].split(" ") as value}<button
+                    type="button"
+                    aria-label={"Insert " + value}
+                    on:click={() => emoji(value)}>{value}</button
+                  >{/each}
+              </div>
+            </section>{/if}
+          <div class="compose-line">
+            <button
+              type="button"
+              aria-expanded={picker}
+              aria-label="Choose emoji"
+              disabled={sending}
+              on:click={() => (picker = !picker)}>☺</button
+            >
+            <textarea
+              bind:this={input}
+              bind:value={draft}
+              aria-label="Message"
+              placeholder="Write a message…"
+              rows="1"
+              maxlength={community.messageLimit}
+              disabled={sending}
+              on:input={() => (pendingKey = "")}
+              on:keydown={keyboard}
+            ></textarea>
+            <button
+              class="primary"
+              aria-label={modifying ? "Save changes" : "Send message"}
+              disabled={sending || !draft.trim()}
+              >{modifying ? "Save" : "Send ➤"}</button
             >
           </div>
-          <button
-            type="button"
-            disabled={sending}
-            aria-label="Cancel reply"
-            on:click={() => {
-              replying = null;
-              pendingKey = "";
-            }}>×</button
-          >
-        </div>{/if}
-      {#if picker}<section class="emoji-picker" aria-label="Emoji picker">
-          <div class="emoji-tabs">
-            {#each Object.keys(emojiGroups) as category}<button
-                type="button"
-                aria-pressed={group === category}
-                on:click={() => (group = category)}>{category}</button
-              >{/each}
-          </div>
-          <div class="emoji-grid">
-            {#each emojiGroups[group].split(" ") as value}<button
-                type="button"
-                aria-label={"Insert " + value}
-                on:click={() => emoji(value)}>{value}</button
-              >{/each}
-          </div>
-        </section>{/if}
-      <div class="compose-line">
-        <button
-          type="button"
-          aria-expanded={picker}
-          aria-label="Choose emoji"
-          disabled={sending}
-          on:click={() => (picker = !picker)}>☺</button
-        >
-        <textarea
-          bind:this={input}
-          bind:value={draft}
-          aria-label="Message"
-          placeholder="Write a message…"
-          rows="1"
-          maxlength={community.messageLimit}
-          disabled={sending}
-          on:input={() => (pendingKey = "")}
-          on:keydown={keyboard}
-        ></textarea>
-        <button
-          class="primary"
-          aria-label={modifying ? "Save changes" : "Send message"}
-          disabled={sending || !draft.trim()}
-          >{modifying ? "Save" : "Send ➤"}</button
-        >
-      </div>
-    </form>
+        </form>{:else}<p class="room-empty">
+          {error || "Only the channel owner can publish."}
+        </p>{/if}{/if}
   </div>
 </section>
 
