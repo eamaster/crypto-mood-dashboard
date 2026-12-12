@@ -6,7 +6,7 @@
   import { base } from "$app/paths";
   import { SUPPORTED_COINS } from "../config/constants";
   import ChatIdentity from "./ChatIdentity.svelte";
-  import ChatNotifications from "./ChatNotifications.svelte";
+  import PushNotifications from "./PushNotifications.svelte";
   import SpaceDirectory from "./SpaceDirectory.svelte";
   import NewsChannel from "./NewsChannel.svelte";
   $: threadAddress = target?.kind
@@ -33,6 +33,22 @@
     lookupBusy = false;
   }
   const drafts = new Map();
+  const panels = [
+    ["direct", "Direct", "Direct messages"],
+    ["spaces", "Spaces", "Groups & channels"],
+    ["news", "News", "News channels"],
+    ["settings", "Settings", "My identity & notifications"],
+  ];
+  let panel = "direct",
+    panelBody,
+    backButton,
+    chatsButton;
+  async function toggleDirectory(show) {
+    details = show;
+    await tick();
+    if (show) refreshInbox();
+    (show ? backButton : chatsButton)?.focus({ preventScroll: true });
+  }
   async function selectThread(person) {
     if (sending) return;
     resetLookup();
@@ -42,7 +58,8 @@
     messages = [];
     loading = true;
     replying = modifying = removing = null;
-    picker = details = searchOpen = false;
+    picker = searchOpen = false;
+    if (details) toggleDirectory(false);
     pendingKey = query = error = sendError = "";
     const previous = drafts.get(person?.id ?? 0);
     draft = previous?.text || "";
@@ -158,6 +175,20 @@
   let active = true,
     version = 0,
     polling = false;
+  let inboxBusy = false,
+    inboxIssue = "";
+  async function refreshInbox() {
+    if (inboxBusy || panel !== "direct" || !panelBody?.clientHeight) return;
+    inboxBusy = true;
+    try {
+      inbox = await api("/api/chat/inbox");
+      inboxIssue = "";
+    } catch {
+      inboxIssue = "Inbox update interrupted. Retrying…";
+    } finally {
+      inboxBusy = false;
+    }
+  }
   async function update(post = false) {
     const revision = ++version;
     try {
@@ -191,9 +222,9 @@
         pendingKey = "";
       }
       await tick();
+      if (!active || revision !== version) return;
       if (follow && feed) feed.scrollTop = feed.scrollHeight;
-      const conversations = await api("/api/chat/inbox");
-      if (active && revision === version) inbox = conversations;
+      if (post) refreshInbox();
     } catch (e) {
       if (active && revision === version) {
         if (post) sendError = e.message;
@@ -204,8 +235,9 @@
     }
   }
   async function poll() {
-    if (polling || sending || document.hidden || target?.kind === "news")
-      return;
+    if (polling || sending || document.hidden) return;
+    refreshInbox();
+    if (target?.kind === "news" || (details && !feed?.clientHeight)) return;
     polling = true;
     try {
       await update();
@@ -256,62 +288,90 @@
 
 <section class="messenger" aria-label="Community chat">
   <aside class:expanded={details} class="room-sidebar">
-    <h2>Conversations</h2>
+    <div class="directory-title">
+      <h2>Conversations</h2>
+      <button
+        class="details-button"
+        bind:this={backButton}
+        on:click={() => toggleDirectory(false)}>Back</button
+      >
+    </div>
     <button
       class:selected={!target}
       class="thread"
       disabled={sending}
       on:click={() => selectThread(null)}># Market floor</button
     >
-    <SpaceDirectory
-      open={selectThread}
-      current={target?.id}
-      disabled={sending}
-    />
-    <h3>Direct messages</h3>
-    <form class="lookup" on:submit|preventDefault={findMember}>
-      <input
-        aria-label="Member public ID"
-        placeholder="@public_id"
-        required
-        bind:value={address}
-        on:input={resetLookup}
-        autocapitalize="none"
-        spellcheck="false"
-        aria-describedby={lookupIssue ? "dm-lookup-status" : undefined}
-      /><button disabled={sending || lookupBusy || !lookupHandle}
-        >{lookupBusy ? "Opening…" : "Open"}</button
-      >
-    </form>
-    {#if lookupIssue}<p id="dm-lookup-status" role="status">
-        {lookupIssue}
-      </p>{/if}
-    {#each inbox as person}<button
-        class="thread"
-        disabled={sending}
-        class:selected={target?.id === person.id}
-        on:click={() => selectThread(person)}
-      >
-        <strong>@{person.handle}</strong><small>{person.preview}</small></button
-      >{/each}
-    <details>
-      <summary>My identity &amp; notifications</summary><ChatIdentity
-      /><ChatNotifications />
-    </details>
-    <h3>Recent participants</h3>
-    <ul>
-      {#each Array.from(participants) as [id, name]}<li>
-          <span class="avatar">{name.slice(0, 2).toUpperCase()}</span>{handle(
-            name,
-          )}
-          {#if id === memberId}
-            · You{:else}<button
-              disabled={sending}
-              aria-label={"Message @" + name}
-              on:click={() => selectThread({ id, handle: name })}>DM</button
-            >{/if}
-        </li>{/each}
-    </ul>
+    <div class="panel-choices" role="group" aria-label="Chat directory">
+      {#each panels as [key, label, description]}
+        <button
+          aria-label={description}
+          title={description}
+          aria-pressed={panel === key}
+          on:click={() => {
+            panel = key;
+            panelBody.scrollTop = 0;
+            refreshInbox();
+          }}>{label}</button
+        >
+      {/each}
+    </div>
+    <div class="directory-content" bind:this={panelBody}>
+      {#if panel === "settings"}
+        <h3>My identity &amp; notifications</h3>
+        <ChatIdentity />
+        <PushNotifications />
+      {:else if panel === "spaces" || panel === "news"}
+        <SpaceDirectory
+          open={selectThread}
+          current={target?.id}
+          disabled={sending}
+          news={panel === "news"}
+        />
+      {:else}
+        <h3>Direct messages</h3>
+        <form class="lookup" on:submit|preventDefault={findMember}>
+          <input
+            aria-label="Member public ID"
+            placeholder="@public_id"
+            required
+            bind:value={address}
+            on:input={resetLookup}
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby={lookupIssue ? "dm-lookup-status" : undefined}
+          /><button disabled={sending || lookupBusy || !lookupHandle}
+            >{lookupBusy ? "Opening…" : "Open"}</button
+          >
+        </form>
+        {#if lookupIssue}<p id="dm-lookup-status" role="status">
+            {lookupIssue}
+          </p>{/if}
+        {#if inboxIssue}<small role="status">{inboxIssue}</small>{/if}
+        {#each inbox as person}<button
+            class="thread"
+            disabled={sending}
+            class:selected={target?.id === person.id}
+            on:click={() => selectThread(person)}
+          >
+            <strong>@{person.handle}</strong><small>{person.preview}</small
+            ></button
+          >{/each}
+        <h3>Recent participants</h3>
+        <ul>
+          {#each Array.from(participants) as [id, name]}<li>
+              <span class="avatar">{name.slice(0, 2).toUpperCase()}</span
+              >{handle(name)}
+              {#if id === memberId}
+                · You{:else}<button
+                  disabled={sending}
+                  aria-label={"Message @" + name}
+                  on:click={() => selectThread({ id, handle: name })}>DM</button
+                >{/if}
+            </li>{/each}
+        </ul>
+      {/if}
+    </div>
   </aside>
   <div class="conversation">
     <header class="room-heading">
@@ -345,7 +405,8 @@
       <button
         class="details-button"
         aria-expanded={details}
-        on:click={() => (details = !details)}>Chats</button
+        bind:this={chatsButton}
+        on:click={() => toggleDirectory(true)}>Chats</button
       >
       {#if target?.kind !== "news"}<button
           aria-expanded={searchOpen}
@@ -524,9 +585,43 @@
     text-decoration: none;
     font-weight: 650;
   }
-  .room-sidebar details summary {
-    font-size: 0.85rem;
+  .directory-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
   }
+  .panel-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem;
+    padding: 0.5rem 0 0.8rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-choices button {
+    font-size: 0.88rem;
+    padding: 0.45rem;
+  }
+  .directory-content {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .directory-content :global(button),
+  .room-sidebar button {
+    min-height: 44px;
+  }
+  .directory-content :global(button) {
+    max-width: 100%;
+  }
+  .directory-content :global(input) {
+    max-width: 100%;
+  }
+  .directory-content :global(button[aria-pressed]) {
+    margin-top: 1rem;
+  }
+
   .thread {
     width: 100%;
     text-align: left;
@@ -560,15 +655,6 @@
     min-width: 0;
     width: 100%;
   }
-  details {
-    border-block: 1px solid var(--line);
-    padding: 0.7rem 0;
-    margin: 0.9rem 0;
-  }
-  summary {
-    cursor: pointer;
-    color: var(--accent);
-  }
   .ticker-toggle,
   .asset-tag {
     font-size: 0.8rem;
@@ -583,30 +669,36 @@
 
   .messenger {
     display: grid;
-    grid-template-columns: minmax(12rem, 23%) minmax(0, 1fr);
-    height: clamp(28rem, 73dvh, 54rem);
+    grid-template-columns: clamp(16.5rem, 25%, 21rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1;
+    min-width: 0;
     border: 1px solid var(--line);
     border-radius: 1.2rem;
     overflow: hidden;
     background: var(--panel);
   }
   .room-sidebar {
+    display: flex;
+    flex-direction: column;
+    padding: clamp(0.6rem, 1.4vw, 1.1rem);
+    min-width: 0;
+    min-height: 0;
     overflow-wrap: anywhere;
-  }
-  .room-sidebar input {
-    max-width: 100%;
-  }
-  .room-sidebar {
-    padding: 1.25rem;
     border-inline-end: 1px solid var(--line);
-    overflow: auto;
+  }
+  .room-sidebar > * {
+    flex-shrink: 0;
+  }
+  .room-sidebar > .directory-content {
+    flex: 1;
   }
   .room-sidebar h2 {
     font-size: 1.1rem;
   }
   .room-sidebar h3 {
     font-size: 0.85rem;
-    margin: 1.5rem 0 0.6rem;
+    margin: 0.8rem 0 0.6rem;
     color: var(--quiet);
   }
   li,
@@ -657,6 +749,7 @@
   }
   .room-heading,
   .composer {
+    flex-shrink: 0;
     padding: 0.75rem 1rem;
     background: var(--panel);
   }
@@ -726,6 +819,7 @@
     background: transparent;
     color: var(--quiet);
     font-size: 0.8rem;
+    min-height: 2.25rem;
     padding: 0.1rem 0.3rem;
   }
   .date-marker,
@@ -815,19 +909,40 @@
     font-size: 1.25rem;
     min-width: 44px;
   }
-  @media (max-width: 700px) {
+  @media (max-height: 480px) {
+    .panel-choices {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .room-sidebar {
+      padding-block: 0.2rem;
+    }
+    .room-sidebar h2 {
+      margin: 0;
+    }
+    .panel-choices button {
+      padding: 0.25rem;
+    }
+    .panel-choices {
+      padding: 0.25rem 0;
+    }
+  }
+  @media (max-width: 700px), (max-height: 480px) {
     .messenger {
       display: flex;
       flex-direction: column;
-      height: clamp(21rem, 70dvh, 48rem);
       border-radius: 0.75rem;
     }
     .room-sidebar {
       display: none;
-      max-height: 45%;
-      border-bottom: 1px solid var(--line);
+      flex: 1;
+      border: 0;
     }
-    .room-sidebar.expanded,
+    .room-sidebar.expanded {
+      display: flex;
+    }
+    .room-sidebar.expanded + .conversation {
+      display: none;
+    }
     .details-button {
       display: block;
     }
@@ -839,7 +954,17 @@
       padding: 0.45rem;
     }
     .bubble {
-      max-width: 92%;
+      max-width: 100%;
+    }
+    .room-icon {
+      display: none;
+    }
+    .room-heading button {
+      font-size: 0.88rem;
+      padding: 0.45rem;
+    }
+    .conversation-feed {
+      padding: 0.45rem;
     }
     .compose-line,
     .room-heading {

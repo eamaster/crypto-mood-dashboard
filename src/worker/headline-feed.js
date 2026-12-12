@@ -40,14 +40,13 @@ async function fromSearch(coin) {
 async function rssItems(url) {
   const xml = await (await readFeed(url)).text();
   const items = parser.parse(xml)?.rss?.channel?.item ?? [];
-  return [items]
-    .flat()
-    .map((a) => ({
-      title: a.title,
-      url: a.link,
-      publishedAt: a.pubDate,
-      source: a.source,
-    }));
+  return [items].flat().map((a) => ({
+    title: a.title,
+    url: a.link,
+    publishedAt: a.pubDate,
+    source: a.source,
+    description: a.description || a["content:encoded"],
+  }));
 }
 async function fromPublisher(coin) {
   const items = await rssItems(
@@ -67,6 +66,101 @@ async function fromPublisher(coin) {
     })
     .map((item) => ({ ...item, source: "CoinDesk" }));
 }
+const entities = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+function plainText(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .slice(0, 8192)
+    .replace(
+      /&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,
+      (match, entity) => {
+        if (entity[0] !== "#") return entities[entity.toLowerCase()] ?? match;
+        const n =
+          entity[1].toLowerCase() === "x"
+            ? parseInt(entity.slice(2), 16)
+            : Number(entity.slice(1));
+        return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
+      },
+    )
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\[\+\d+ chars\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function brief(value) {
+  const max = 240;
+  if (value.length <= max) return value;
+  return (
+    value
+      .slice(0, max - 1)
+      .replace(/\s+\S*$/, "")
+      .trimEnd() + "…"
+  );
+}
+export function normalizeArticles(items) {
+  const titles = new Set(),
+    links = new Set(),
+    stories = [];
+  for (const item of items) {
+    if (!item) continue;
+    const title = plainText(item.title),
+      date = Date.parse(item.publishedAt);
+    let url;
+    try {
+      url = new URL(item.url);
+    } catch {
+      continue;
+    }
+    if (
+      !title ||
+      title === "[Removed]" ||
+      !Number.isFinite(date) ||
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password
+    )
+      continue;
+    url.hash = "";
+    const key = title.toLowerCase();
+    if (links.has(url.href) || titles.has(key)) continue;
+    links.add(url.href);
+    titles.add(key);
+    const source = plainText(item.source) || url.hostname;
+    // Google News RSS descriptions can be lists of links to other stories.
+    const excerpt = [item.description, item.content]
+      .filter(
+        (value) =>
+          typeof value === "string" &&
+          !/<(?:ol|ul)\b|&lt;(?:ol|ul)\b/i.test(value),
+      )
+      .map(plainText)
+      .find(
+        (value) =>
+          value &&
+          value !== "[Removed]" &&
+          !key.includes(value.toLowerCase()) &&
+          value.toLowerCase() !== (title + " " + source).toLowerCase(),
+      );
+    stories.push({
+      title,
+      url: url.href,
+      publishedAt: new Date(date).toISOString(),
+      source,
+      brief: brief(excerpt || ""),
+    });
+  }
+  return stories
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
+    .slice(0, limit);
+}
 export async function headlines(env, id) {
   const coin = SUPPORTED_COINS[id];
   const feeds = env.NEWSAPI_KEY
@@ -74,27 +168,7 @@ export async function headlines(env, id) {
     : [fromPublisher, fromSearch];
   for (const feed of feeds) {
     try {
-      const seen = new Set(),
-        result = [];
-      for (const a of await feed(coin, env.NEWSAPI_KEY)) {
-        if (
-          typeof a.title !== "string" ||
-          !a.title.trim() ||
-          a.title === "[Removed]" ||
-          !/^https?:\/\//i.test(a.url) ||
-          !Number.isFinite(Date.parse(a.publishedAt)) ||
-          seen.has(a.title)
-        )
-          continue;
-        seen.add(a.title);
-        result.push({
-          title: a.title,
-          url: a.url,
-          publishedAt: new Date(a.publishedAt).toISOString(),
-          source: a.source,
-        });
-        if (result.length === limit) break;
-      }
+      const result = normalizeArticles(await feed(coin, env.NEWSAPI_KEY));
       if (result.length) return result;
     } catch (error) {
       console.warn(

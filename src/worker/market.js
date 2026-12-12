@@ -1,9 +1,11 @@
+import { readPublic, writePublic } from "./public-cache";
 import { SUPPORTED_COINS, frames, settings } from "../config/constants";
 import { indicators, consensus } from "../core/analysis";
 import { analyzeSentimentWithKeywords } from "../core/headlines";
 import { headlines } from "./headline-feed";
 import { sma, bollinger, rsiSeries } from "../core/indicators";
-import { forecast } from "./reasoning";
+import { observedRange } from "../core/market-guide";
+import { forecast, forecastKey } from "./reasoning";
 
 export class Fault extends Error {
   constructor(status, message) {
@@ -11,17 +13,15 @@ export class Fault extends Error {
     this.status = status;
   }
 }
-export async function cached(env, key, ttl, load) {
-  const hit = await env.RATE_LIMIT_KV.get(key, "json");
+async function cached(key, ttl, load, shared) {
+  const hit = await readPublic(key, shared);
   if (
     hit !== null &&
     (!key.startsWith("quote:") || Date.now() - hit.timestampMs <= ttl * 1000)
   )
     return hit;
   const value = await load();
-  await env.RATE_LIMIT_KV.put(key, JSON.stringify(value), {
-    expirationTtl: ttl,
-  });
+  await writePublic(key, value, ttl, shared);
   return value;
 }
 async function upstream(url, headers) {
@@ -36,7 +36,6 @@ export async function series(env, coin, frame) {
   const { minutes } = frames[frame],
     { symbol } = SUPPORTED_COINS[coin];
   return cached(
-    env,
     `candles:2:${coin}:${frame}`,
     settings.marketTTL,
     async () => {
@@ -94,7 +93,7 @@ export async function series(env, coin, frame) {
 }
 export async function quote(env, coin) {
   const { symbol } = SUPPORTED_COINS[coin];
-  return cached(env, `quote:2:${coin}`, settings.marketTTL, async () => {
+  return cached(`quote:2:${coin}`, settings.marketTTL, async () => {
     for (const source of ["Coinbase", "Kraken"]) {
       try {
         let price,
@@ -134,9 +133,28 @@ export async function quote(env, coin) {
   });
 }
 export async function news(env, coin) {
-  return cached(env, "headlines:3:" + coin, settings.newsTTL, () =>
-    headlines(env, coin),
+  return cached(
+    "headlines:4:" + coin,
+    settings.newsTTL,
+    () => headlines(env, coin),
+    env.RATE_LIMIT_KV,
   );
+}
+export async function marketGuide(env, coin, frame) {
+  const [{ candles }, price] = await Promise.all([
+    series(env, coin, frame),
+    quote(env, coin),
+  ]);
+  const oscillator = rsiSeries(candles.map(c => c.close)).slice(-settings.levelCandles);
+  const key = forecastKey(coin, frame, candles.at(-1).time);
+  const cachedAI = await readPublic(key, env.RATE_LIMIT_KV);
+  return {
+    coin, frame, price, asOf: Date.now(), ...observedRange(candles),
+    rsi: oscillator.at(-1),
+    rsiLow: Math.min(...oscillator),
+    rsiHigh: Math.max(...oscillator),
+    outlook: cachedAI?.value?.patternOutlook ?? null,
+  };
 }
 export async function snapshot(env, coin, frame) {
   const [{ candles, source }, price, articles] = await Promise.all([
@@ -147,10 +165,7 @@ export async function snapshot(env, coin, frame) {
   const ta = indicators(candles, frames[frame].count),
     last = candles.at(-1),
     titles = articles.map((a) => a.title);
-  const levels = {
-    support: Math.min(...candles.slice(-20).map((c) => c.low)),
-    resistance: Math.max(...candles.slice(-20).map((c) => c.high)),
-  };
+  const { levels } = observedRange(candles);
   const oscillator = rsiSeries(candles.map((c) => c.close));
   const ai = await forecast(env, coin, frame, {
     ta,

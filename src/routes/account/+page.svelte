@@ -1,8 +1,6 @@
 <script>
   import PracticeAccount from "../../ui/PracticeAccount.svelte";
   import { page } from "$app/stores";
-  import { base } from "$app/paths";
-  import { WORKER_URL } from "../../lib/config";
   import { api, guest, recovery, loadGuest } from "../../ui/state";
   import { community } from "../../config/community";
   let username = "",
@@ -12,7 +10,11 @@
     saveSelected = null,
     working = false,
     feedback = "";
-  $: mode = restoring ? "restore" : $guest && (saveSelected ?? $page.url.searchParams.get("mode") === "save") ? "save" : "login";
+  $: mode = restoring
+    ? "restore"
+    : $guest && (saveSelected ?? $page.url.searchParams.get("mode") === "save")
+      ? "save"
+      : "login";
   function switchMode() {
     restoring = !restoring;
     password = code = feedback = "";
@@ -33,12 +35,7 @@
       saveSelected = null;
       if (action === "logout") guest.set(null);
       await loadGuest();
-      feedback = {
-        save: "Portfolio saved.",
-        restore: "Portfolio recovered.",
-        login: "Signed in.",
-        logout: "Signed out.",
-      }[action];
+      if (action === "logout") feedback = "Signed out.";
     } catch (e) {
       feedback = e.message;
     } finally {
@@ -49,25 +46,28 @@
 
 <svelte:head><title>Account · Crypto Mood</title></svelte:head>
 <section class="surface community-panel" class:wide={!!$guest?.username}>
-  <h1>Account</h1>
-  {#if base}<a href={WORKER_URL + "/account"}>Open secure account page</a>
-  {:else if $guest?.username}
-    {#key $guest.memberId}<PracticeAccount user={$guest}/>{/key}
-    <button disabled={working} on:click={() => submit("logout")}
-      >Sign out</button
-    >
+  {#if $guest?.username}
+    <div class="page-heading">
+      <h1>Account</h1>
+      <button disabled={working} on:click={() => submit("logout")}
+        >Sign out</button
+      >
+    </div>
+    {#key $guest.memberId}<PracticeAccount user={$guest} />{/key}
   {:else}
-    <h2>
+    <h1>
       {restoring
         ? "Recover portfolio"
         : mode === "save"
           ? "Save my portfolio"
           : "Sign in"}
-    </h2>
+    </h1>
     {#if $guest && mode !== "save"}<p>
         Save your current guest recovery code before switching portfolios.
       </p>{/if}
-    {#if mode === "login"}<p>Use your saved username and password on any device.</p>{/if}
+    {#if mode === "login"}<p>
+        Use your saved username and password on any device.
+      </p>{/if}
     <form class="community-form" on:submit|preventDefault={() => submit(mode)}>
       {#if restoring}<label
           >Recovery code<input
@@ -126,7 +126,11 @@
       >{restoring ? "Back" : "Use recovery code"}</button
     >
   {/if}
-  <p role="status">{feedback}</p>
+  {#if feedback}<p role="status">{feedback}</p>{/if}
 </section>
 
-<style>.wide{max-width:68rem}</style>
+<style>
+  .community-panel.wide {
+    max-width: 68rem;
+  }
+</style>

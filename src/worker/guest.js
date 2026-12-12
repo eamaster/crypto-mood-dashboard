@@ -6,6 +6,7 @@ import { indicators } from "../core/analysis";
 
 import { unitsPerCoin } from "../core/orders";
 import { hash, identity, sessionResult } from "./identity";
+import { notificationTopics } from "../config/notifications";
 import { subscriptions } from "./push";
 import { room } from "./chat";
 import { community } from "../config/community";
@@ -65,7 +66,9 @@ export async function account(request, env, path, body, coin, frame) {
     if (!row) throw new Fault(409, "That public ID is taken.");
     return row;
   }
-  if (path === "/api/chat/notifications") return subscriptions(q, env, guest, body);
+  for (const [topic, config] of Object.entries(notificationTopics)) {
+    if (path === config.route) return subscriptions(q, env, guest, body, topic);
+  }
   if (path.startsWith("/api/chat")) return room(q, guest, body, path, new URL(request.url));
   const id = guest.id;
   if (path === "/api/guest/start") return { active: true };
@@ -149,20 +152,22 @@ export async function account(request, env, path, body, coin, frame) {
       !["<", ">"].includes(op) ||
       !Number.isFinite(target) ||
       target <= 0 ||
-      (metric === "rsi" && target > 100)
+      (metric === "rsi" && (target > 100 || (op === ">" && target === 100)))
     )
       throw new Fault(400, "Invalid alert threshold.");
     const r = await q(
-      "INSERT INTO alerts(guest,coin,frame,metric,op,target) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM alerts WHERE guest=? AND triggered IS NULL)<30",
+      `INSERT INTO alerts(guest,coin,frame,metric,op,target)
+       SELECT ?1,?2,?3,?4,?5,?6 WHERE (SELECT count(*) FROM alerts WHERE guest=?1 AND triggered IS NULL)<30
+       AND NOT EXISTS (SELECT 1 FROM alerts WHERE guest=?1 AND triggered IS NULL AND coin=?2
+         AND (metric='price' OR frame=?3) AND metric=?4 AND op=?5 AND target=?6)`,
       id,
       coin,
       frame,
       metric,
       op,
       target,
-      id,
     ).run();
-    if (!r.meta.changes) throw new Fault(409, "You have 30 active alerts.");
+    if (!r.meta.changes) throw new Fault(409, "This alert already exists or you have reached 30 active alerts.");
     return { saved: true };
   }
   if (path === "/api/alerts/delete") {
@@ -201,7 +206,7 @@ export async function account(request, env, path, body, coin, frame) {
       "SELECT COALESCE(sum(amount-basis),0) AS pnl,COALESCE(sum(basis),0) AS cost FROM trades WHERE guest=? AND side='sell'",
       id,
     ).first(),
-    all(q("SELECT * FROM alerts WHERE guest=? ORDER BY id DESC LIMIT 100", id)),
+    all(q("SELECT id,coin,frame,metric,op,target,triggered FROM alerts WHERE guest=? ORDER BY triggered IS NULL DESC,triggered DESC,id DESC LIMIT 100", id)),
     all(
       q(
         "SELECT * FROM predictions WHERE guest=? ORDER BY id DESC LIMIT 100",
@@ -324,7 +329,7 @@ export async function evaluate(env, now = Date.now()) {
   }
   const groups = await all(
     db.prepare(
-      "SELECT DISTINCT coin,frame,metric FROM alerts WHERE triggered IS NULL",
+      "SELECT DISTINCT coin,CASE WHEN metric='rsi' THEN frame END AS frame,metric FROM alerts WHERE triggered IS NULL",
     ),
   );
   for (const g of groups) {
@@ -335,7 +340,7 @@ export async function evaluate(env, now = Date.now()) {
           : indicators((await series(env, g.coin, g.frame)).candles).rsi;
       await db
         .prepare(
-          "UPDATE alerts SET triggered=? WHERE triggered IS NULL AND coin=? AND frame=? AND metric=? AND ((op='<' AND ?<target) OR (op='>' AND ?>target))",
+          "UPDATE alerts SET triggered=? WHERE triggered IS NULL AND coin=? AND (metric='price' OR frame=?) AND metric=? AND ((op='<' AND ?<target) OR (op='>' AND ?>target))",
         )
         .bind(now, g.coin, g.frame, g.metric, value, value)
         .run();

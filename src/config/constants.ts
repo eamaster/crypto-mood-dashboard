@@ -70,6 +70,7 @@ export const frames = {
 export const settings = {
   startingCash: 10000,
   marketTTL: 60,
+  levelCandles: 20,
   newsTTL: 600,
   aiTTL: 600,
   primary: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",

@@ -1,13 +1,15 @@
 import {settleCheckouts} from "./checkout";
 import {runRules} from "./practice";
 import { frames, SUPPORTED_COINS } from "../config/constants";
-import { Fault, news, quote, series, snapshot } from "./market";
+import { Fault, marketGuide, news, quote, series, snapshot } from "./market";
 import { account, evaluate } from "./guest";
 import { analyzeSentimentWithKeywords, headlineLimit } from "../core/headlines";
 
+import { notificationTopics } from "../config/notifications";
 import { deliverNotifications } from "./push";
 import { countRequest, currentMinute } from "./request-window";
 
+import { guideRoute } from "../config/deployment";
 import { spaceRoutes } from "../config/spaces";
 
 const routes = new Map(
@@ -20,6 +22,7 @@ const routes = new Map(
       "/ohlc",
       "/api/sentiment-summary",
       "/api/market",
+      guideRoute,
       "/api/ta",
       "/api/ai/predict",
       "/api/guest/me", "/api/guest/practice",
@@ -46,7 +49,7 @@ const routes = new Map(
       "/api/chat/edit",
       "/api/chat/delete",
       "/api/chat/handle",
-      "/api/chat/notifications",
+      ...Object.values(notificationTopics).map(topic => topic.route),
       "/api/portfolio/trade",
       "/api/points/pattern",
       "/api/points/predict",
@@ -64,11 +67,12 @@ async function limit(request, env) {
     bucket +
     ":" +
     (request.headers.get("CF-Connecting-IP") || "local");
-  if (await env.RATE_LIMIT_KV.get(key))
+  // D1 enforces the limit even when its short-lived KV block is unavailable.
+  if (await env.RATE_LIMIT_KV.get(key).catch(() => null))
     throw new Fault(429, "Too many requests. Retry next minute.");
   const count = await countRequest(env.DB, request.headers.get("CF-Connecting-IP") || "local", bucket);
   if (count > 120) {
-    await env.RATE_LIMIT_KV.put(key, "blocked", { expirationTtl: 60 });
+    await env.RATE_LIMIT_KV.put(key, "blocked", { expirationTtl: 60 }).catch(() => {});
     throw new Fault(429, "Too many requests. Retry next minute.");
   }
 }
@@ -110,6 +114,7 @@ async function dispatch(request, env, url) {
     throw new Fault(400, "Unknown coin or timeframe.");
   if (privateRoute) return account(request, env, path, body, coin, frame);
   if (path === "/coins") return Object.values(SUPPORTED_COINS);
+  if (path === guideRoute) return marketGuide(env, coin, frame);
   if (path === "/price") return quote(env, coin);
   if (path === "/news") {
     const headlines = (await news(env, coin)).map((a) => ({
@@ -252,6 +257,11 @@ export default {
     }
   },
   scheduled(event, env, ctx) {
-    ctx.waitUntil(Promise.all([settleCheckouts(env,event.scheduledTime),runRules(env,event.scheduledTime),evaluate(env, event.scheduledTime), deliverNotifications(env, event.scheduledTime)]));
+    const now = event.scheduledTime;
+    ctx.waitUntil(Promise.all([
+      settleCheckouts(env, now),
+      runRules(env, now),
+      evaluate(env, now).finally(() => deliverNotifications(env, now)),
+    ]));
   },
 };

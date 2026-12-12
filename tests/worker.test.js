@@ -1,10 +1,12 @@
 import {checkout,settleCheckouts} from "../src/worker/checkout";
 // @vitest-environment node
-import { generateKeyPairSync, verify } from "node:crypto";
+import { createECDH, createDecipheriv, hkdfSync, randomBytes, generateKeyPairSync, verify } from "node:crypto";
+import { cacheUrl } from "../src/worker/public-cache";
+import { news, quote } from "../src/worker/market";
 import { deliverNotifications } from "../src/worker/push";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { readFile, readdir } from "node:fs/promises";
-import { Miniflare } from "miniflare";
+import { Miniflare, Response as WorkerResponse } from "miniflare";
 import { build } from "esbuild";
 import { settings } from "../src/config/constants";
 import { maxBuyQuantity, orderCents, unitsPerCoin } from "../src/core/orders";
@@ -12,6 +14,7 @@ import { forecast, valid } from "../src/worker/reasoning";
 
 const vapid = generateKeyPairSync("ec", {namedCurve:"prime256v1"});
 const pushKey = JSON.stringify(vapid.privateKey.export({format:"jwk"}));
+const delivered = [];
 let mf, db, cookie, code;
 const origin = "https://dashboard.test";
 const call = (path, body, identity = cookie, ip = "local") =>
@@ -43,6 +46,14 @@ beforeAll(async () => {
     d1Databases: ["DB"],
     outboundService: async (req) => {
       const u = new URL(req.url);
+      if (u.hostname === "fcm.googleapis.com") {
+        delivered.push({
+          url: req.url, topic: req.headers.get("Topic"),
+          encoding: req.headers.get("Content-Encoding"),
+          body: Buffer.from(await req.arrayBuffer()),
+        });
+        return new Response(null, { status: 201 });
+      }
       if(u.hostname === "www.coindesk.com") return new Response("<rss><channel><item><title>Bitcoin market update</title><link>https://www.coindesk.com/example</link><pubDate>"+new Date(Date.now()-7200000).toUTCString()+"</pubDate></item></channel></rss>");
       if (u.pathname.endsWith("/stats"))
         return Response.json({ last: "100", open: "80" });
@@ -162,10 +173,12 @@ it("books idempotent orders, enforces available balances, and settles average co
       })
     ).status,
   ).toBe(409);
-  const kv = await mf.getKVNamespace("RATE_LIMIT_KV");
-  await kv.put(
-    "quote:2:bitcoin",
-    JSON.stringify({ price: 120, timestampMs: Date.now() }),
+  const cache = (await mf.getCaches()).default;
+  await cache.put(
+    cacheUrl("quote:2:bitcoin"),
+    WorkerResponse.json({ price: 120, timestampMs: Date.now() }, {
+      headers: { "Cache-Control": "public, max-age=60" },
+    }),
   );
   expect(
     (
@@ -493,6 +506,7 @@ it("redeems once, keeps lifetime rank, isolates profiles, and executes an armed 
   expect(pass.available).toBe(12);
   expect((await req(root+"/redeem",{},session)).status).toBe(409);
   expect((await req(root+"/rule",rule,session)).status).toBe(200);
+  expect((await req(root+"/rule",{...rule, cents:500},session)).status).toBe(409);
   const worker=await mf.getWorker();
   for(let i=0;i<2;i++) await worker.scheduled({scheduledTime:Date.now()});
   const portfolio=await (await req("/api/portfolio",undefined,session)).json();
@@ -532,4 +546,96 @@ it("verifies sandbox payment ownership, amount and settlement exactly once",asyn
     await settleCheckouts(env,now+2);
     expect(await expires()).toBe(end);
   }finally{remote.mockRestore();}
+});
+
+// Decrypt as a browser would (RFC 8291) to check the actual Worker wire format.
+function decryptPush(body, client, auth) {
+  const offset = 21 + body[20];
+  const sender = body.subarray(21, offset);
+  const ikm = hkdfSync("sha256", client.computeSecret(sender), auth,
+    Buffer.concat([Buffer.from("WebPush: info\0"), client.getPublicKey(), sender]), 32);
+  const expand = (label, size) => hkdfSync("sha256", ikm, body.subarray(0, 16),
+    "Content-Encoding: " + label + "\0", size);
+  const cipher = createDecipheriv("aes-128-gcm", expand("aes128gcm", 16), expand("nonce", 12));
+  cipher.setAuthTag(body.subarray(-16));
+  return Buffer.concat([cipher.update(body.subarray(offset, -16)), cipher.final()])
+    .toString().replace(/\x02\x00*$/, "");
+}
+
+it("serves fresh market levels without a full news or AI request", async () => {
+  const data = await (await call("/api/market/guide?coin=ethereum&frame=24H", undefined,"","guide")).json();
+  expect(data).toMatchObject({coin:"ethereum", frame:"24H", price:{price:100},
+    levels:{support:100, resistance:102}, averageRange:2, rsi:50, rsiLow:50, rsiHigh:50});
+  expect(data).not.toHaveProperty("articles");
+  expect(data).not.toHaveProperty("candles");
+  expect((await call("/api/market/guide?coin=unknown",undefined,"","guide")).status).toBe(400);
+});
+
+it("delivers only opted-in alert batches, preserving independent device preferences across account save", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/thresholds";
+  const client = createECDH("prime256v1"), auth = randomBytes(16);
+  const keys = {p256dh:client.generateKeys().toString("base64url"),auth:auth.toString("base64url")};
+  let session = sessionCookie(await call("/api/guest/start", {}, "", "thresholds"));
+  const request = (path, data) => call(path, data, session, "thresholds");
+  const set = (topic, action, encryption) =>
+    request("/api/" + topic + "/notifications", {action,endpoint,keys:encryption});
+  const active = async topic => (await (await set(topic,"status")).json()).active;
+  const worker = await mf.getWorker();
+  const tick = () => worker.scheduled({scheduledTime:Date.now()});
+  const sent = () => delivered.filter(item => item.url === endpoint && item.topic === "market-alerts");
+  const create = (metric,op,target,frame="7D") => request("/api/alerts/create",{coin:"ethereum",metric,op,target,frame});
+  expect((await set("chat","on")).status).toBe(200);
+  expect(await active("alerts")).toBe(false);
+  expect((await create("price","<",120)).status).toBe(200);
+  expect((await create("price","<",120,"24H")).status).toBe(409);
+  await tick();
+  expect(sent()).toHaveLength(0);
+  expect((await set("alerts","on")).status).toBe(400);
+  expect((await set("alerts","on",keys)).status).toBe(200);
+  session = sessionCookie(await request("/api/guest/save", {username:"push_tester",password:"market push test passphrase"}));
+  expect(await active("chat")).toBe(true);
+  expect(await active("alerts")).toBe(true);
+  await set("chat","off");
+  expect(await active("chat")).toBe(false);
+  expect(await active("alerts")).toBe(true);
+  expect((await create("price",">",90)).status).toBe(200);
+  expect((await create("rsi",">",45)).status).toBe(200);
+  await tick();
+  await tick();
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0].encoding).toBe("aes128gcm");
+  expect(decryptPush(sent()[0].body, client, auth)).toBe("alerts");
+  const state = await (await request("/api/alerts")).json();
+  expect(state.alerts.filter(a => a.triggered)).toHaveLength(3);
+  await set("chat","on");
+  await set("alerts","off");
+  expect(await active("chat")).toBe(true);
+  expect(await active("alerts")).toBe(false);
+  await create("price",">",85);
+  await tick();
+  expect(sent()).toHaveLength(1);
+  await set("chat","off");
+  expect(await db.prepare("SELECT 1 FROM chat_subscriptions WHERE endpoint=?").bind(endpoint).first()).toBeNull();
+});
+
+it("keeps usable quotes, headlines and forecasts when both caches refuse writes", async () => {
+  const fail = async () => { throw new Error("cache unavailable"); };
+  const levels = { support: 11, resistance: 15 };
+  const insight = { sentiment: "NEUTRAL", confidence: 50, keyLevels: levels,
+    riskWarning: "Prices can change.", patternOutlook: "Range bound.", rationale: ["a", "b", "c"] };
+  const env = { RATE_LIMIT_KV: { get: fail, put: fail }, NEWSAPI_KEY: "fixture",
+    AI: { run: vi.fn(async () => ({ response: insight })) } };
+  vi.stubGlobal("caches", { default: { match: fail, put: fail } });
+  vi.stubGlobal("fetch", async url => String(url).includes("newsapi.org")
+    ? Response.json({articles: [{title:"Market wrap", publishedAt:"2026-01-01",
+        url:"https://example.org/article", description:"Latest network activity."}]})
+    : Response.json({last: "13", open:"12"}));
+  try {
+    expect((await quote(env,"bitcoin")).price).toBe(13);
+    expect((await news(env,"bitcoin"))[0].brief).toBe("Latest network activity.");
+    expect(await forecast(env,"bitcoin","7D",{levels,time:42})).toEqual(insight);
+    expect(env.AI.run).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

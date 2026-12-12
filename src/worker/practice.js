@@ -64,7 +64,7 @@ export async function practiceAccount(env, user, path, body, origin) {
         !Number.isFinite(threshold) ||
         threshold <= 0 ||
         !Number.isSafeInteger(cents) ||
-        cents < 2 ||
+        cents < practice.minBotCents ||
         cents > practice.maxBotCash * 100
       )
         throw new Fault(
@@ -73,7 +73,7 @@ export async function practiceAccount(env, user, path, body, origin) {
         );
       const row = await q(
         `INSERT INTO practice_rules SELECT ?1,?2,?3,?4,?5,?6,'armed',0,expires FROM practice_access WHERE guest=?1 AND expires>?7
-        ON CONFLICT(guest) DO UPDATE SET revision=excluded.revision,coin=excluded.coin,side=excluded.side,threshold=excluded.threshold,cents=excluded.cents,state='armed',checked=0,deadline=excluded.deadline RETURNING revision`,
+        ON CONFLICT(guest) DO UPDATE SET revision=excluded.revision,coin=excluded.coin,side=excluded.side,threshold=excluded.threshold,cents=excluded.cents,state='armed',checked=0,deadline=excluded.deadline WHERE practice_rules.state<>'armed' OR practice_rules.deadline<=?7 RETURNING revision`,
         id,
         crypto.randomUUID(),
         coin,
@@ -82,7 +82,11 @@ export async function practiceAccount(env, user, path, body, origin) {
         cents,
         now,
       ).first();
-      if (!row) throw new Fault(403, "An active practice pass is required.");
+      if (!row) {
+        const pass = await q("SELECT 1 FROM practice_access WHERE guest=? AND expires>?",id,now).first();
+        if (pass) throw new Fault(409, "A rule is already armed. Refresh to see it.");
+        throw new Fault(403, "An active practice pass is required.");
+      }
     }
   }
   const [profile, access, earned, rule] = await Promise.all([

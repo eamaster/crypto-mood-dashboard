@@ -1,4 +1,5 @@
 <script>
+  import { accountHref, workspaceHref } from "../lib/config";
   import "../ui/workspace.css";
   import { onMount } from "svelte";
   import { base } from "$app/paths";
@@ -12,7 +13,6 @@
     guest,
     notice,
     recovery,
-
     start,
     loadGuest,
     accountIssue,
@@ -56,11 +56,16 @@
         }
       })
       .catch((e) => notice.set(e.message));
+    const onPush = (event) => {
+      if (event.data?.type === "refresh-alerts") loadGuest();
+    };
+    navigator.serviceWorker?.addEventListener("message", onPush);
     const timer = setInterval(loadGuest, 60000);
     return () => {
       a();
       b();
       clearInterval(timer);
+      navigator.serviceWorker?.removeEventListener("message", onPush);
     };
   });
 </script>
@@ -77,7 +82,7 @@
           ? "page"
           : undefined}
         on:click={() => menuOpen = false}
-        href={base + link[1]}>{link[0]}</a
+        href={workspaceHref(link[1])}>{link[0]}</a
       >{/each}
   </nav>
   {#if $market}<small class="feed"
@@ -91,11 +96,11 @@
         >{c.symbol}</option
       >{/each}</select
   >
-  {#if $guest}<a class="pill" href={base + "/wallet"}
+  {#if $guest}<a class="pill" href={workspaceHref("/wallet")}
       >{money($guest.cash)}</a
-    ><a class="pill" href={base + "/account"}>Account · {$guest.points} pts</a>{:else}<button disabled={working} on:click={() => login()}
+    ><a class="pill" href={accountHref}>Account · {$guest.points} pts</a>{:else}<button disabled={working} on:click={() => login()}
       >Start as Guest</button
-    ><a class="pill" href={base + "/account"}>Sign in</a>{/if}
+    ><a class="pill" href={accountHref}>Sign in</a>{/if}
   </div>
   <button class="theme-toggle" aria-label="Toggle color theme" on:click={toggle}
     >{dark ? "☀" : "☾"}</button
@@ -117,7 +122,7 @@
   </aside>{/if}
 <main class="workspace"><slot /></main>
 <footer class="terminal-foot">
-  <strong>Crypto Mood Dashboard</strong> · Paper trading in virtual USDT
+  <span><strong>Crypto Mood Dashboard</strong> · Paper trading in virtual USDT</span>
   <div>Market data · <a href="https://www.kraken.com/prices">Kraken</a> · <a href="https://exchange.coinbase.com/">Coinbase Exchange</a></div>
   <div>Headline feeds · <a href="https://newsapi.org/">NewsAPI</a> · <a href="https://news.google.com/">Google News</a> · <a href="https://www.coindesk.com/">CoinDesk</a></div>
 </footer>

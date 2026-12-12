@@ -1,5 +1,5 @@
 <script>
-  import { base } from "$app/paths";
+  import { workspaceHref } from "../../lib/config";
   import { modules } from "../../config/modules";
   const entries = Object.entries(modules);
   const groups = [...new Set(entries.map(([, m]) => m.group))];
@@ -11,7 +11,7 @@
     <h2>{group}</h2>
     <div class="module-grid">
       {#each entries.filter(([, m]) => m.group === group) as [slug, m]}
-        <a class="surface" href={base + "/" + slug}
+        <a class="surface" href={workspaceHref("/" + slug)}
           ><strong>{m.title}</strong><span aria-hidden="true">↗</span>
           <p>{m.detail}</p></a
         >

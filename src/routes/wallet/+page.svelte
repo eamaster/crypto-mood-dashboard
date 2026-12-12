@@ -2,14 +2,13 @@
   import { base } from "$app/paths";
   import { guest, money } from "../../ui/state";
   import { SUPPORTED_COINS, settings } from "../../config/constants";
-  import { WORKER_URL } from "../../lib/config";
+  import { accountHref } from "../../lib/config";
   import TradeLedger from "../../ui/TradeLedger.svelte";
 </script>
 
 <svelte:head><title>Paper wallet · Crypto Mood</title></svelte:head>
 <h1>Paper wallet</h1>
-{#if base}<a href={WORKER_URL + "/wallet"}>Open your secure paper wallet</a>
-{:else if $guest}
+{#if $guest}
   <section class="surface wallet">
     <div>
       <small>Available virtual USDT</small>
@@ -38,7 +37,7 @@
     <p>
       Start as Guest or sign in to view your virtual cash and trade activity.
     </p>
-    <a href={base + "/account"}>Sign in</a>
+    <a href={accountHref}>Sign in</a>
   </section>{/if}
 
 <style>

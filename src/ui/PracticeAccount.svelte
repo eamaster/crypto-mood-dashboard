@@ -4,16 +4,13 @@
   import { practice } from "../config/practice";
   import { SUPPORTED_COINS, settings } from "../config/constants";
   import ChatIdentity from "./ChatIdentity.svelte";
+  import RuleEditor from "./RuleEditor.svelte";
   export let user;
   let data,
     profile,
     busy = false,
     issue = "",
-    note = "",
-    coin = "bitcoin",
-    side = "buy",
-    threshold,
-    value;
+    note = "";
   async function request(action = "", body) {
     if (busy) return;
     busy = true;
@@ -36,6 +33,9 @@
               : "";
     } catch (e) {
       issue = e.message;
+      if (action === "/rule" && e.status === 409) {
+        data = await api("/api/guest/practice").catch(() => data);
+      }
     } finally {
       busy = false;
     }
@@ -98,146 +98,116 @@
 </header>
 {#if data}
   <div class="cards">
-    <section>
-      <h2>Private profile</h2>
-      <p>Optional account details are self-reported. Only you can see them.</p>
-      <form on:submit|preventDefault={() => request("/profile", profile)}>
-        <label
-          >Full name<input
-            bind:value={profile.name}
-            maxlength={practice.nameLength}
-            autocomplete="name"
-          /></label
-        >
-        <label
-          >Country of residence (two-letter code)<input
-            bind:value={profile.country}
-            on:input={(e) =>
-              (profile.country = e.currentTarget.value.toUpperCase())}
-            maxlength="2"
-            pattern={"[A-Za-z]{2}"}
-            autocomplete="country"
-            placeholder="e.g. MY"
-          /></label
-        >
-        <label
-          >Profile photo<input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            on:change={imageChange}
-          /></label
-        >
-        {#if profile.avatar}<button
-            type="button"
-            on:click={() => (profile.avatar = "")}>Remove photo</button
-          >{/if}
-        <button disabled={busy}>Save profile</button>
-      </form>
-    </section>
-    <section>
-      <h2>Practice points</h2>
-      <strong>{data.available} pts available</strong>
-      <p>
-        Redeem {practice.passPoints} points for {practice.passDays} days of paper
-        automation. Your lifetime rank is preserved.
-      </p>
-      <details>
-        <summary>How points work</summary>
+    <div class="stack">
+      <section class="bot-card">
+        <div class="bot-title">
+          <h2>Paper trading bot</h2>
+          <button disabled={busy} on:click={() => request()}
+            >Refresh status</button
+          >
+        </div>
         <p>
-          Daily check-in +{settings.points.checkin}, first trade +{settings
-            .points.firstTrade}, confirmed pattern +{settings.points.pattern},
-          correct prediction +{settings.points.correct}, beating an opposing AI
-          forecast +{settings.points.beatAI}, positive portfolio check-in +{settings
-            .points.positiveROI}.
+          One simulated order, checked every five minutes. Review the draft
+          before arming. The fill price can vary.
         </p>
-      </details>
-      {#if data.expires > Date.now()}<p>
-          Pass active until {new Date(data.expires).toLocaleString()}.
-        </p>
-      {:else}<button
-          disabled={busy || data.available < practice.passPoints}
-          on:click={() => request("/redeem", {})}>Redeem practice pass</button
-        >
-        {#if data.checkoutPrice}<button
+        {#if data.rule}<p>
+            Last rule · {data.rule.state} · {data.rule.side}
+            {SUPPORTED_COINS[data.rule.coin].symbol} · {money(
+              data.rule.cents / 100,
+            )} at {data.rule.side === "buy" ? "or below" : "or above"}
+            {money(data.rule.threshold)}
+          </p>{/if}
+        {#if data.rule?.state === "armed"}<button
             disabled={busy}
-            on:click={() => request("/checkout", {})}
-            >Crypto.com sandbox checkout · {money(
-              data.checkoutPrice / 100,
-            )}</button
-          >{/if}{/if}
-    </section>
-    <section>
-      <h2>Paper trading bot</h2>
-      <p>
-        Set one price trigger for one simulated order, up to {money(
-          practice.maxBotCash,
-        )}. The scheduled check uses the available market quote. A fill can lose
-        virtual money.
-      </p>
-      {#if data.rule}<p>
-          Last rule · {data.rule.state} · {data.rule.side}
-          {SUPPORTED_COINS[data.rule.coin].symbol} · {money(
-            data.rule.cents / 100,
-          )} at {data.rule.side === "buy" ? "or below" : "or above"}
-          {money(data.rule.threshold)}
-        </p>{/if}
-      {#if data.rule?.state === "armed"}<button
-          disabled={busy}
-          on:click={() => request("/rule", { stop: true })}>Stop rule</button
-        >
-      {:else if data.expires > Date.now()}<form
-          on:submit|preventDefault={() =>
-            request("/rule", {
-              coin,
-              side,
-              threshold,
-              cents: Math.round(value * 100),
-            })}
-        >
-          <label
-            >Asset<select bind:value={coin}
-              >{#each Object.values(SUPPORTED_COINS) as a}<option value={a.id}
-                  >{a.symbol}</option
-                >{/each}</select
-            ></label
+            on:click={() => request("/rule", { stop: true })}>Stop rule</button
           >
-          <label
-            >Trigger<select bind:value={side}
-              ><option value="buy">Buy at or below</option><option value="sell"
-                >Sell at or above</option
-              ></select
-            ></label
+        {:else if data.expires > Date.now()}<RuleEditor
+            {user}
+            {busy}
+            arm={(body) => request("/rule", body)}
+          />{:else}<p>Activate a practice pass to set a rule.</p>{/if}
+      </section>
+
+      <section>
+        <h2>Practice points</h2>
+        <strong>{data.available} pts available</strong>
+        <p>
+          Redeem {practice.passPoints} points for {practice.passDays} days of paper
+          automation. Your lifetime rank is preserved.
+        </p>
+        <details>
+          <summary>How points work</summary>
+          <p>
+            Daily check-in +{settings.points.checkin}, first trade +{settings
+              .points.firstTrade}, confirmed pattern +{settings.points.pattern},
+            correct prediction +{settings.points.correct}, beating an opposing
+            AI forecast +{settings.points.beatAI}, positive portfolio check-in +{settings
+              .points.positiveROI}.
+          </p>
+        </details>
+        {#if data.expires > Date.now()}<p>
+            Pass active until {new Date(data.expires).toLocaleString()}.
+          </p>
+        {:else}<button
+            disabled={busy || data.available < practice.passPoints}
+            on:click={() => request("/redeem", {})}>Redeem practice pass</button
           >
+          {#if data.checkoutPrice}<button
+              disabled={busy}
+              on:click={() => request("/checkout", {})}
+              >Crypto.com sandbox checkout · {money(
+                data.checkoutPrice / 100,
+              )}</button
+            >{/if}{/if}
+      </section>
+    </div>
+    <div class="stack">
+      <section>
+        <h2>Private profile</h2>
+        <p>
+          Optional account details are self-reported. Only you can see them.
+        </p>
+        <form on:submit|preventDefault={() => request("/profile", profile)}>
           <label
-            >Trigger price in USD<input
-              required
-              type="number"
-              min="0.00000001"
-              step="any"
-              bind:value={threshold}
+            >Full name<input
+              bind:value={profile.name}
+              maxlength={practice.nameLength}
+              autocomplete="name"
             /></label
           >
           <label
-            >Order value in virtual USDT<input
-              required
-              type="number"
-              min=".02"
-              max={practice.maxBotCash}
-              step=".01"
-              bind:value
+            >Country of residence (two-letter code)<input
+              bind:value={profile.country}
+              on:input={(e) =>
+                (profile.country = e.currentTarget.value.toUpperCase())}
+              maxlength="2"
+              pattern={"[A-Za-z]{2}"}
+              autocomplete="country"
+              placeholder="e.g. MY"
             /></label
           >
-          <button disabled={busy}>Arm paper rule</button>
-        </form>{:else}<p>Activate a practice pass to set a rule.</p>{/if}
-      <button disabled={busy} on:click={() => request()}>Refresh status</button>
-    </section>
-    <section>
-      <h2>Public identity</h2>
-      <ChatIdentity />
-    </section>
+          <label
+            >Profile photo<input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              on:change={imageChange}
+            /></label
+          >
+          {#if profile.avatar}<button
+              type="button"
+              on:click={() => (profile.avatar = "")}>Remove photo</button
+            >{/if}
+          <button disabled={busy}>Save profile</button>
+        </form>
+      </section>
+      <section>
+        <h2>Public identity</h2>
+        <ChatIdentity />
+      </section>
+    </div>
   </div>
 {/if}
-<p role="status">{issue || note}</p>
+{#if issue || note}<p role="status">{issue || note}</p>{/if}
 {#if issue && !data}<button on:click={() => request()}>Retry</button>{/if}
 
 <style>
@@ -265,8 +235,31 @@
   }
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
     gap: 1rem;
+  }
+  .stack {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 1rem;
+  }
+  .bot-title {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .bot-title h2 {
+    margin: 0;
+  }
+  section p {
+    color: var(--quiet);
+    font-size: 0.92rem;
+  }
+  .bot-card {
+    border-top: 3px solid var(--accent);
   }
   section {
     padding: 1rem;
@@ -285,8 +278,7 @@
   form {
     gap: 0.8rem;
   }
-  input,
-  select {
+  input {
     min-width: 0;
     width: 100%;
   }

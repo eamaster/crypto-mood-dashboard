@@ -1,3 +1,5 @@
+import { encryptNotification } from "@block65/webcrypto-web-push";
+import { notificationTopics } from "../config/notifications";
 import { Buffer } from "node:buffer";
 import { Fault } from "./market";
 import { productionOrigin } from "../config/deployment";
@@ -37,13 +39,46 @@ function publicKey(jwk) {
     Buffer.from(jwk.y, "base64url"),
   ]).toString("base64url");
 }
-export async function subscriptions(q, env, guest, body) {
+const deliveryColumns = {
+  chat: { enabled: "chat_enabled", cursor: "cursor", retry: "next_attempt" },
+  alerts: {
+    enabled: "alerts_enabled",
+    cursor: "alert_cursor",
+    retry: "alert_attempt",
+  },
+};
+async function validatedKeys(keys) {
+  try {
+    if (
+      typeof keys?.auth !== "string" ||
+      typeof keys.p256dh !== "string" ||
+      !/^[A-Za-z0-9_-]{22}$/.test(keys.auth) ||
+      !/^[A-Za-z0-9_-]{87}$/.test(keys.p256dh)
+    )
+      throw new Error();
+    const point = Buffer.from(keys.p256dh, "base64url");
+    if (point[0] !== 4) throw new Error();
+    await crypto.subtle.importKey(
+      "raw",
+      point,
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      [],
+    );
+    return JSON.stringify({ auth: keys.auth, p256dh: keys.p256dh });
+  } catch {
+    throw new Fault(400, "Refresh this device’s push subscription.");
+  }
+}
+export async function subscriptions(q, env, guest, body, topic) {
   const url = endpointUrl(body.endpoint);
+  const { enabled } = deliveryColumns[topic];
+  const device = "endpoint=? AND session=?";
   if (body.action === "status") {
     const active =
       url &&
       (await q(
-        "SELECT 1 FROM chat_subscriptions WHERE endpoint=? AND session=?",
+        `SELECT 1 FROM chat_subscriptions WHERE ${device} AND ${enabled}=1`,
         url.href,
         guest.session,
       ).first());
@@ -54,24 +89,53 @@ export async function subscriptions(q, env, guest, body) {
   }
   if (!url) throw new Fault(400, "Unsupported push service.");
   if (body.action === "off") {
-    await q(
-      "DELETE FROM chat_subscriptions WHERE session=? AND endpoint=?",
-      guest.session,
-      url.href,
-    ).run();
+    await env.DB.batch([
+      q(
+        `UPDATE chat_subscriptions SET ${enabled}=0 ${topic === "alerts" ? ",push_keys=NULL" : ""} WHERE ${device}`,
+        url.href,
+        guest.session,
+      ),
+      q(
+        `DELETE FROM chat_subscriptions WHERE ${device} AND chat_enabled=0 AND alerts_enabled=0`,
+        url.href,
+        guest.session,
+      ),
+    ]);
     return { active: false };
   }
   if (body.action !== "on")
     throw new Fault(400, "Unknown notification action.");
-  if (!env.CHAT_PUSH_JWK) throw new Fault(503, "Chat push is not configured.");
-  await q(
-    `INSERT OR REPLACE INTO chat_subscriptions(endpoint,guest,session,cursor)
-    VALUES(?,?,?,(SELECT COALESCE(MAX(id),0) FROM chat_messages))
-    ON CONFLICT(endpoint) DO UPDATE SET guest=excluded.guest,session=excluded.session,cursor=excluded.cursor,next_attempt=0`,
-    url.href,
-    guest.id,
-    guest.session,
-  ).run();
+  if (!env.CHAT_PUSH_JWK)
+    throw new Fault(503, "Push notifications are unavailable.");
+  const activate =
+    topic === "chat"
+      ? q(
+          `UPDATE chat_subscriptions SET chat_enabled=1, cursor=(SELECT COALESCE(MAX(id),0) FROM chat_messages), next_attempt=0 WHERE ${device} AND chat_enabled=0`,
+          url.href,
+          guest.session,
+        )
+      : q(
+          `UPDATE chat_subscriptions SET alerts_enabled=1, push_keys=?, alert_attempt=CASE WHEN alerts_enabled=1 THEN alert_attempt ELSE 0 END, alert_cursor=CASE WHEN alerts_enabled=1 THEN alert_cursor ELSE alert_count END WHERE ${device}`,
+          await validatedKeys(body.keys),
+          url.href,
+          guest.session,
+        );
+  await env.DB.batch([
+    q(
+      "DELETE FROM chat_subscriptions WHERE (endpoint=? AND session<>?) OR (session=? AND endpoint<>?)",
+      url.href,
+      guest.session,
+      guest.session,
+      url.href,
+    ),
+    q(
+      "INSERT OR IGNORE INTO chat_subscriptions(endpoint,guest,session,cursor,chat_enabled) VALUES(?,?,?,0,0)",
+      url.href,
+      guest.id,
+      guest.session,
+    ),
+    activate,
+  ]);
   return { active: true };
 }
 
@@ -88,8 +152,14 @@ export async function deliverNotifications(env, now, send = fetch) {
     .run();
   const { results } = await db
     .prepare(
-      `SELECT s.*, (SELECT MAX(id) FROM chat_messages WHERE id>s.cursor AND guest<>s.guest AND (thread='' OR thread LIKE m.number||':%' OR thread LIKE '%:'||m.number)) AS latest
-    FROM chat_subscriptions s JOIN room_members m ON m.guest=s.guest WHERE s.next_attempt<=? AND latest IS NOT NULL ORDER BY s.next_attempt,s.cursor LIMIT ?`,
+      `SELECT * FROM (
+        SELECT s.endpoint,s.session,'chat' AS topic,NULL AS keys,s.cursor,s.next_attempt AS retry,
+          (SELECT MAX(id) FROM chat_messages WHERE id>s.cursor AND guest<>s.guest AND (thread='' OR thread LIKE m.number||':%' OR thread LIKE '%:'||m.number)) AS latest
+        FROM chat_subscriptions s JOIN room_members m ON m.guest=s.guest WHERE s.chat_enabled=1 AND s.next_attempt<=?1
+        UNION ALL
+        SELECT endpoint,session,'alerts',push_keys,alert_cursor,alert_attempt,alert_count
+        FROM chat_subscriptions WHERE alerts_enabled=1 AND alert_count>alert_cursor AND alert_attempt<=?1
+      ) WHERE latest>cursor ORDER BY retry,cursor LIMIT ?2`,
     )
     .bind(now, batchSize)
     .all();
@@ -125,37 +195,52 @@ export async function deliverNotifications(env, now, send = fetch) {
   for (const row of results) {
     const url = endpointUrl(row.endpoint);
     if (!url) continue;
-    // Claim before delivery so overlapping schedules cannot send the same batch.
+    const { enabled, cursor, retry } = deliveryColumns[row.topic];
+    const guard = `endpoint=? AND session=? AND ${enabled}=1 AND ${cursor}=?`;
+    const lease = now + retryMs;
     const claim = await db
       .prepare(
-        "UPDATE chat_subscriptions SET next_attempt=? WHERE endpoint=? AND session=? AND cursor=? AND next_attempt<=?",
+        `UPDATE chat_subscriptions SET ${retry}=? WHERE ${guard} AND ${retry}<=?`,
       )
-      .bind(now + retryMs, row.endpoint, row.session, row.cursor, now)
+      .bind(lease, row.endpoint, row.session, row.cursor, now)
       .run();
     if (!claim.meta.changes) continue;
     if (!authorizations.has(url.origin))
       authorizations.set(url.origin, await authorize(url.origin));
     let response;
     try {
+      const headers = {
+        Authorization: authorizations.get(url.origin),
+        TTL: "300",
+        Topic: notificationTopics[row.topic].tag,
+      };
+      let body;
+      if (row.topic === "alerts") {
+        body = await encryptNotification(
+          { endpoint: url.href, keys: JSON.parse(row.keys) },
+          new TextEncoder().encode(row.topic),
+          { pad: false },
+        );
+        headers["Content-Encoding"] = "aes128gcm";
+        headers["Content-Type"] = "application/octet-stream";
+      }
       response = await send(url.href, {
         method: "POST",
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(4000),
-        headers: {
-          Authorization: authorizations.get(url.origin),
-          TTL: "300",
-          Topic: "community-chat",
-        },
+        headers,
+        body,
       });
-    } catch {
+    } catch (error) {
+      console.warn("Push delivery interrupted", row.topic, error.name);
       continue;
     }
     if (response.ok)
       await db
         .prepare(
-          "UPDATE chat_subscriptions SET cursor=?,next_attempt=0 WHERE endpoint=? AND session=? AND cursor=?",
+          `UPDATE chat_subscriptions SET ${cursor}=?,${retry}=0 WHERE ${guard} AND ${retry}=?`,
         )
-        .bind(row.latest, row.endpoint, row.session, row.cursor)
+        .bind(row.latest, row.endpoint, row.session, row.cursor, lease)
         .run();
     else if ([404, 410].includes(response.status))
       await db
