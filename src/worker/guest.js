@@ -1,18 +1,16 @@
+import {book,reward} from "./book";
+import {practiceAccount} from "./practice";
 import { settings, frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, quote, snapshot, series } from "./market";
 import { indicators } from "../core/analysis";
 
-import { unitsPerCoin, orderCents, quantityForCash } from "../core/orders";
+import { unitsPerCoin } from "../core/orders";
 import { hash, identity, sessionResult } from "./identity";
 import { subscriptions } from "./push";
 import { room } from "./chat";
 import { community } from "../config/community";
 const uuid = () => crypto.randomUUID();
 const day = () => new Date().toISOString().slice(0, 10);
-const reward = (db, id, event, points) =>
-  db
-    .prepare("INSERT OR IGNORE INTO rewards VALUES(?,?,?)")
-    .bind(id, event, points);
 const all = async (stmt) => (await stmt.all()).results;
 const ranks = (points) =>
   points >= 100
@@ -58,6 +56,7 @@ export async function account(request, env, path, body, coin, frame) {
     return identity(db, request, path, body, guest);
   if (!guest && path === "/api/guest/me") return null;
   if (!guest) throw new Fault(401, "Start a guest session first.");
+  if (path.startsWith("/api/guest/practice")) return practiceAccount(env,guest,path,body,new URL(request.url).origin);
   if (path === "/api/chat/handle") {
     const handle = typeof body.handle === "string" ? body.handle.trim().replace(/^@/, "").toLowerCase() : "";
     if (!new RegExp("^" + community.usernamePattern + "$").test(handle) || handle.startsWith("guest_"))
@@ -101,63 +100,7 @@ export async function account(request, env, path, body, coin, frame) {
     return { checkedIn: true };
   }
   if (path === "/api/portfolio/trade") {
-    const { side, key, cashCents } = body;
-    const cashOrder = cashCents !== undefined;
-    if (!["buy","sell"].includes(side) || typeof key !== "string" || !/^[0-9a-f-]{36}$/.test(key) ||
-        (cashOrder ? body.quantity !== undefined || !Number.isSafeInteger(cashCents) || cashCents <= 0
-                   : !Number.isFinite(body.quantity) || body.quantity <= 0))
-      throw new Fault(400, "Enter a positive cash amount or coin quantity.");
-    const receipt = () => q(
-      "SELECT t.*,b.cents FROM trades t LEFT JOIN trade_budgets b USING(guest,id) WHERE t.guest=? AND t.id=?", id,key
-    ).first();
-    function confirm(row) {
-      if (!row || row.coin !== coin || row.side !== side || row.cents !== (cashCents ?? null) ||
-          (!cashOrder && row.units / unitsPerCoin !== body.quantity))
-        throw new Fault(409, "Order key already used.");
-      return {booked:true, quantity:row.units / unitsPerCoin, amount:row.amount / 100};
-    }
-    const existing = await receipt();
-    if (existing) return confirm(existing);
-    const { price } = await quote(env, coin);
-    const quantity = cashOrder ? quantityForCash(side,cashCents,price) : body.quantity;
-    const units = Math.round(quantity * unitsPerCoin);
-    if (!Number.isSafeInteger(units) || units / unitsPerCoin !== quantity)
-      throw new Fault(400, "Use up to eight decimal places within the supported order range.");
-    const amount = orderCents(side, quantity, price);
-    if (!Number.isSafeInteger(amount) || amount <= 0)
-      throw new Fault(400, "Order must be worth at least one cent.");
-    // Cost basis is read inside the write transaction. CHECK constraints roll back oversells and overdrafts.
-    try {
-      await db.batch([
-        q(
-          `INSERT INTO trades(guest,id,coin,side,units,price,amount,basis,created) SELECT ?,?,?,?,?,?,?,CASE WHEN ?='sell' THEN COALESCE(
-        (SELECT round(basis * (1.0 * ? / units)) FROM positions WHERE guest=? AND coin=?),0) ELSE ? END,?
-        ON CONFLICT(guest,id) DO NOTHING`,
-          id,
-          key,
-          coin,
-          side,
-          units,
-          price,
-          amount,
-          side,
-          units,
-          id,
-          coin,
-          amount,
-          Date.now(),
-        ),
-        ...(cashOrder ? [q("INSERT INTO trade_budgets SELECT ?,?,? WHERE changes()=1",id,key,cashCents)] : []),
-        reward(db, id, "first-trade", settings.points.firstTrade),
-      ]);
-    } catch (error) {
-      if (/CHECK constraint/i.test(String(error)))
-        throw new Fault(409, side === "buy"
-          ? "This buy exceeds your available cash at the execution price. Reduce the quantity."
-          : "This sell exceeds your available holdings. Reduce the quantity.");
-      throw error;
-    }
-    return confirm(await receipt());
+    return book(db,env,id,coin,body);
   }
   if (path === "/api/points/pattern" || path === "/api/points/predict") {
     const s = await snapshot(env, coin, frame);
@@ -374,7 +317,7 @@ export async function evaluate(env, now = Date.now()) {
           p.guest,
           "pick:" + p.id,
           settings.points.correct +
-            (p.ai && p.ai !== "NEUTRAL" ? settings.points.beatAI : 0),
+            ((p.ai === "BEARISH" && result === "UP") || (p.ai === "BULLISH" && result === "DOWN") ? settings.points.beatAI : 0),
         ),
       );
     await db.batch(statements);

@@ -1,24 +1,15 @@
+import { practice } from "../config/practice";
 export const unitsPerCoin = 100_000_000;
-
-export function orderCents(side, quantity, price) {
-  const cents = quantity * price * 100;
-  return side === "buy" ? Math.ceil(cents) : Math.floor(cents);
+export function fillCosts(side, quantity, price) {
+  const value = quantity * price * 100;
+  const gross = side === "buy" ? Math.ceil(value) : Math.floor(value);
+  const fee = Math.ceil((gross * practice.feeBps) / 10000);
+  return { fee, amount: side === "buy" ? gross + fee : gross - fee };
 }
+export const orderCents = (side, quantity, price) =>
+  fillCosts(side, quantity, price).amount;
 
-export function maxBuyQuantity(cash, price) {
-  if (!(price > 0) || !(cash > 0)) return 0;
-  const cents = Math.round(cash * 100);
-  const units = Math.min(
-    Number.MAX_SAFE_INTEGER,
-    Math.floor((cents / (price * 100)) * unitsPerCoin),
-  );
-  const quantity = units / unitsPerCoin;
-  return orderCents("buy", quantity, price) > cents
-    ? (units - 1) / unitsPerCoin
-    : quantity;
-}
-
-// Convert a cash-denominated instruction at the same quote used to book the fill.
+// Find the largest affordable buy or smallest sell covering the requested net proceeds.
 export function quantityForCash(side, cents, price) {
   if (
     !Number.isSafeInteger(cents) ||
@@ -27,8 +18,18 @@ export function quantityForCash(side, cents, price) {
     price <= 0
   )
     return 0;
-  if (side === "buy") return maxBuyQuantity(cents / 100, price);
-  let units = Math.ceil((cents / (price * 100)) * unitsPerCoin);
-  if (orderCents(side, units / unitsPerCoin, price) < cents) units++;
-  return Number.isSafeInteger(units) ? units / unitsPerCoin : 0;
+  let low = 0,
+    high = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      Math.ceil((((cents + 2) * 2) / (price * 100)) * unitsPerCoin) + 1,
+    );
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    const amount = orderCents(side, mid / unitsPerCoin, price);
+    if (side === "buy" ? amount <= cents : amount < cents) low = mid + 1;
+    else high = mid;
+  }
+  return (side === "buy" ? Math.max(0, low - 1) : low) / unitsPerCoin;
 }
+export const maxBuyQuantity = (cash, price) =>
+  quantityForCash("buy", Math.round(cash * 100), price);
