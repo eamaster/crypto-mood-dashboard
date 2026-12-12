@@ -45,10 +45,12 @@ export async function room(q, guest, body, post) {
   }
   const rows = await q(
     `SELECT c.id,c.message,c.created,substr(c.guest,1,8) AS alias,c.guest=? AS mine,m.number AS memberId,
-            p.id AS replyId,p.message AS replyText,pm.number AS replyMember
+            h.handle,ph.handle AS replyHandle,p.id AS replyId,p.message AS replyText,pm.number AS replyMember
      FROM chat_messages c JOIN room_members m ON m.guest=c.guest
+     JOIN chat_handles h ON h.member=m.number
      LEFT JOIN chat_messages p ON p.id=c.reply_to
      LEFT JOIN room_members pm ON pm.guest=p.guest
+     LEFT JOIN chat_handles ph ON ph.member=pm.number
      ORDER BY c.id DESC LIMIT ?`,
     guest.id,
     community.recentMessages,

@@ -27,3 +27,14 @@ it("renormalizes when news or AI are absent", () => {
   expect(consensus(ta, null, null).score).toBeCloseTo(1 / 6);
   expect(consensus(ta, -1, -1).label).toBe("Bearish");
 });
+
+it("finds the latest visible match without carrying an earlier vote forward", () => {
+  const hammer = { time: 1, open: 10, close: 11, high: 11.1, low: 7 };
+  const plain = { time: 2, open: 11, close: 12, high: 13, low: 10 };
+  const ta = indicators([hammer,plain]);
+  expect(ta.latestPattern).toEqual({time:1,names:["Hammer"]});
+  expect(ta.patterns).toEqual([]);
+  expect(consensus(ta,null,null).votes.pattern).toBe(0);
+  expect(indicators([hammer,plain],1).latestPattern).toBeNull();
+  expect(indicators([]).latestPattern).toBeNull();
+});

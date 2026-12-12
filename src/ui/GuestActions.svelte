@@ -146,10 +146,10 @@
   <p class="muted">
     Scored at the first quarter-hour close on or after the horizon.
   </p>
-  {#each snapshot.ta.patterns as pattern}<button
+  {#each snapshot.ta.latestPattern?.names ?? [] as pattern}<button
       disabled={working}
       on:click={() =>
-        send("points/pattern", { pattern, time: snapshot.candles.at(-1).time })}
+        send("points/pattern", { pattern, time: snapshot.ta.latestPattern.time })}
       >Confirm {pattern}</button
     >{/each}
 {/if}

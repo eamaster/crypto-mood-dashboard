@@ -3,6 +3,7 @@ import { Fault, news, quote, series, snapshot } from "./market";
 import { account, evaluate } from "./guest";
 import { analyzeSentimentWithKeywords } from "../core/headlines";
 
+import { deliverNotifications } from "./push";
 import { countRequest, currentMinute } from "./request-window";
 
 const routes = new Map(
@@ -34,6 +35,8 @@ const routes = new Map(
       "/api/guest/login",
       "/api/guest/logout",
       "/api/chat/send",
+      "/api/chat/handle",
+      "/api/chat/notifications",
       "/api/portfolio/trade",
       "/api/points/pattern",
       "/api/points/predict",
@@ -239,6 +242,6 @@ export default {
     }
   },
   scheduled(event, env, ctx) {
-    ctx.waitUntil(evaluate(env, event.scheduledTime));
+    ctx.waitUntil(Promise.all([evaluate(env, event.scheduledTime), deliverNotifications(env, event.scheduledTime)]));
   },
 };

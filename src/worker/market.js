@@ -144,7 +144,7 @@ export async function snapshot(env, coin, frame) {
     quote(env, coin),
     news(env, coin).catch(() => []),
   ]);
-  const ta = indicators(candles),
+  const ta = indicators(candles, frames[frame].count),
     last = candles.at(-1),
     titles = articles.map((a) => a.title);
   const levels = {

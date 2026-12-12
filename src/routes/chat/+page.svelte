@@ -7,7 +7,7 @@
 
 <svelte:head><title>Community chat · Crypto Mood</title></svelte:head>
 {#if !base && $guest}
-  {#key $guest.memberId}<Room memberId={$guest.memberId} />{/key}
+  {#key $guest.memberId}<Room memberId={$guest.memberId} publicHandle={$guest.handle} />{/key}
 {:else}
   <section class="surface community-panel">
     <h1>Community chat</h1>
