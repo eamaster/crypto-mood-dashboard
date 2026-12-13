@@ -88,54 +88,51 @@ const negativeKeywords = new Set([
   "plummet",
 ]);
 
+export function scoreHeadline(headline) {
+  const text = (headline.title || headline).toLowerCase();
+  const words = [...new Set(text.match(/[a-z]+(?:-[a-z]+)*/g) || [])];
+  const positiveMatches = words.filter((word) => positiveKeywords.has(word));
+  const negativeMatches = words.filter((word) => negativeKeywords.has(word));
+
+  let sentiment = "neutral";
+  let confidence = 0.5; // Default neutral confidence
+
+  if (positiveMatches.length > negativeMatches.length) {
+    sentiment = "positive";
+    confidence = Math.min(0.9, 0.6 + positiveMatches.length * 0.1);
+  } else if (negativeMatches.length > positiveMatches.length) {
+    sentiment = "negative";
+    confidence = Math.min(0.9, 0.6 + negativeMatches.length * 0.1);
+  } else if (positiveMatches.length > 0 || negativeMatches.length > 0) {
+    confidence = 0.3; // Low confidence for mixed signals
+  }
+
+  return {
+    text: headline.title || headline,
+    sentiment: sentiment,
+    confidence: confidence,
+    matches: {
+      positive: positiveMatches,
+      negative: negativeMatches,
+    },
+  };
+}
+
 export function analyzeSentimentWithKeywords(headlines) {
-  const sentimentResults = [];
+  return summarizeHeadlines(headlines.map(scoreHeadline));
+}
 
-  headlines.forEach((headline) => {
-    const text = (headline.title || headline).toLowerCase();
-    const words = [...new Set(text.match(/[a-z]+(?:-[a-z]+)*/g) || [])];
-    const positiveMatches = words.filter((word) => positiveKeywords.has(word));
-    const negativeMatches = words.filter((word) => negativeKeywords.has(word));
-
-    let sentiment = "neutral";
-    let confidence = 0.5; // Default neutral confidence
-
-    if (positiveMatches.length > negativeMatches.length) {
-      sentiment = "positive";
-      confidence = Math.min(0.9, 0.6 + positiveMatches.length * 0.1);
-    } else if (negativeMatches.length > positiveMatches.length) {
-      sentiment = "negative";
-      confidence = Math.min(0.9, 0.6 + negativeMatches.length * 0.1);
-    } else if (positiveMatches.length > 0 || negativeMatches.length > 0) {
-      confidence = 0.3; // Low confidence for mixed signals
-    }
-
-    sentimentResults.push({
-      text: headline.title || headline,
-      sentiment: sentiment,
-      confidence: confidence,
-      matches: {
-        positive: positiveMatches,
-        negative: negativeMatches,
-      },
-    });
-  });
-
-  // Calculate improved sentiment metrics
-  const results = calculateImprovedSentimentMetrics(
-    sentimentResults,
-    headlines.length,
-  );
-
+export function summarizeHeadlines(sentimentResults) {
+  const results = calculateImprovedSentimentMetrics(sentimentResults);
   return {
     ...results,
     method: "keyword-analysis",
     analyzed: sentimentResults.length,
-    total: headlines.length,
+    total: sentimentResults.length,
   };
 }
 
-function calculateImprovedSentimentMetrics(sentimentResults, totalHeadlines) {
+function calculateImprovedSentimentMetrics(sentimentResults) {
   let positiveCount = 0;
   let negativeCount = 0;
   let neutralCount = 0;

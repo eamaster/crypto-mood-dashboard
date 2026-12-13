@@ -2,7 +2,7 @@ import { writable, get } from "svelte/store";
 import { WORKER_URL } from "../lib/config";
 import { marketPath } from "../config/deployment";
 import { base } from "$app/paths";
-import { frames, SUPPORTED_COINS } from "../config/constants";
+import { frames, settings, SUPPORTED_COINS } from "../config/constants";
 
 export const coin = writable("bitcoin"),
   frame = writable("7D"),
@@ -32,7 +32,7 @@ export async function api(path, body, signal) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
-      : {signal},
+      : { signal },
   );
   const data = await response.json();
   if (!response.ok)
@@ -41,33 +41,62 @@ export async function api(path, body, signal) {
     });
   return data;
 }
-export const loadCoinNews = (asset) => api("/news?coin=" + encodeURIComponent(asset));
+export const loadCoinNews = (asset) =>
+  api("/news?coin=" + encodeURIComponent(asset));
 
 let seq = 0,
   selection = "",
-  missingRoute = false;
+  missingRoute = false,
+  pendingMarket;
 export async function refresh({ automatic = false } = {}) {
   if (automatic && (missingRoute || get(busy))) return;
   const id = ++seq,
     key = marketPath(get(coin), get(frame));
+  pendingMarket?.abort();
+  const request = new AbortController();
+  pendingMarket = request;
+  const deadline = setTimeout(() => request.abort(), settings.marketTTL * 1000);
   if (selection !== key) market.set(null);
   selection = key;
   busy.set(true);
   issue.set("");
   try {
-    const result = await api(key);
+    const result = await api(key, undefined, request.signal);
     if (id === seq) {
       missingRoute = false;
-      market.set(result);
+      // Keep server and device time zones/clock skew out of the expiry calculation.
+      const until = Math.min(
+        result.price.timestampMs + settings.marketTTL * 1000,
+        result.plan?.nextClose ?? Infinity,
+      );
+      market.set({
+        ...result,
+        expiresAt: Date.now() + until - (result.asOf ?? Date.now()),
+      });
     }
   } catch (e) {
     if (id === seq) {
       missingRoute = e.status === 404;
-      issue.set(missingRoute ? "The market API is unavailable. Retry after the Worker deployment completes." : e.message);
+      issue.set(
+        missingRoute
+          ? "Market data is unavailable. Try again shortly."
+          : request.signal.aborted
+            ? "Market update timed out."
+            : e.message,
+      );
     }
   } finally {
-    if (id === seq) busy.set(false);
+    clearTimeout(deadline);
+    if (id === seq) {
+      pendingMarket = undefined;
+      busy.set(false);
+    }
   }
+}
+export function stopMarket() {
+  seq++;
+  pendingMarket?.abort();
+  busy.set(false);
 }
 export const accountIssue = writable("");
 let guestRequest = 0;
@@ -127,9 +156,17 @@ export async function start() {
   await api("/api/points/checkin", {});
   await loadGuest();
 }
-export function restoreSelection() {
-  const selected = sessionStorage.getItem("coin"),
-    period = sessionStorage.getItem("frame");
+export async function guestAction(path, body) {
+  if (!get(guest)) await start();
+  if (!get(guest)) throw new Error("Start a guest session to continue.");
+  const result = await api("/api/" + path, body);
+  await loadGuest();
+  return result;
+}
+
+export function restoreSelection(params) {
+  const selected = params.get("coin") ?? sessionStorage.getItem("coin"),
+    period = params.get("frame") ?? sessionStorage.getItem("frame");
   if (Object.hasOwn(SUPPORTED_COINS, selected)) coin.set(selected);
   if (Object.hasOwn(frames, period)) frame.set(period);
 }

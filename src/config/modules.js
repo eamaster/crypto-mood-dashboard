@@ -7,6 +7,7 @@ export const modules = {
     nav: "Technical Analysis",
   },
   portfolio: {
+    requiresSession: true,
     title: "Portfolio tracker",
     detail: "Exchange virtual USDT and crypto, track allocation and review fills",
     group: "Trading workspace",

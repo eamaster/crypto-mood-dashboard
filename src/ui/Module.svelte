@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { base } from "$app/paths";
   import { coin, api, loadCoinNews, money, pct } from "./state";
+  import HeadlineList from "./HeadlineList.svelte";
   import Chart from "./Chart.svelte";
   import { modules } from "../config/modules";
   export let mode;
@@ -76,9 +77,6 @@
     </p>{/if}{#if data}
     {#if mode === "price-fetcher"}<h2>{money(data.price)}</h2>
       <p>{pct(data.change24h)} over 24 hours · {data.source}</p>
-    {:else if mode === "coin-news"}{#each data.headlines as a}<div class="line">
-          <a href={a.url} rel="noreferrer">{a.title}</a><small>{a.source}</small
-          >
-        </div>{:else}<p>Headlines unavailable.</p>{/each}
+    {:else if mode === "coin-news"}<HeadlineList asset={$coin} articles={data.headlines}/>
     {:else}<Chart {data} sentiment={mode === "mood-impact-chart"} />{/if}{/if}
 </section>

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { readFile, readdir } from "node:fs/promises";
 import { Miniflare, Response as WorkerResponse } from "miniflare";
 import { build } from "esbuild";
+import { patternEvent, settlementInterval } from "../src/core/quest";
 import { settings } from "../src/config/constants";
 import { maxBuyQuantity, orderCents, unitsPerCoin } from "../src/core/orders";
 import { forecast, valid } from "../src/worker/reasoning";
@@ -79,7 +80,10 @@ beforeAll(async () => {
 afterAll(async () => await mf?.dispose());
 it("shares one snapshot and serves legacy public routes", async () => {
   const s = await (await call("/api/market")).json();
-  expect(s.articles[0].source).toBe("CoinDesk");
+  expect(s.articles[0]).toMatchObject({ source: "CoinDesk", tone: "neutral" });
+  expect(s.plan).toMatchObject({ action: "WAIT", reason: "incomplete" });
+  expect(s.plan.closedAt).toBeLessThanOrEqual(s.asOf);
+  expect(s.plan.nextClose).toBeGreaterThan(s.asOf);
   expect(s.candles.some(c=>Number.isFinite(c.sentiment))).toBe(true);
   expect(s.candles.at(-1).sma20).toBe(s.ta.sma20);
   expect(s.candles.at(-1).rsi).toBe(s.ta.rsi);
@@ -201,11 +205,14 @@ it("books idempotent orders, enforces available balances, and settles average co
 it("confirms patterns once, resolves due predictions and evaluates price and RSI alerts", async () => {
   const snap = await (await call("/api/ta")).json();
   const pattern = { pattern: "Doji", time: snap.candles.at(-1).time };
-  for (let i = 0; i < 2; i++)
-    expect((await call("/api/points/pattern", pattern)).status).toBe(200);
-  expect(
-    (await call("/api/points/predict", { direction: "DOWN", hours: 1 })).status,
-  ).toBe(200);
+  for (const awarded of [settings.points.pattern, 0]) {
+    expect(await (await call("/api/points/pattern", pattern)).json()).toEqual({saved:true, awarded});
+  }
+  expect((await call("/api/points/pattern", { ...pattern, time: 0 })).status).toBe(409);
+  const saved = await (await call("/api/points/predict", { direction: "DOWN", hours: 1 })).json();
+  expect(saved.price).toBe(snap.price.price);
+  expect(saved.due % settlementInterval).toBe(0);
+  expect(saved.due).toBeGreaterThan(snap.asOf);
   expect(
     (await call("/api/points/predict", { direction: "UP", hours: 1 })).status,
   ).toBe(409);
@@ -223,7 +230,8 @@ it("confirms patterns once, resolves due predictions and evaluates price and RSI
   const worker = await mf.getWorker();
   await worker.scheduled({ scheduledTime: Date.now() });
   const state = await (await call("/api/points")).json();
-  expect(state.predictions[0].result).toBe("DOWN");
+  expect(state.predictions[0]).toMatchObject({result:"DOWN", awarded:settings.points.correct});
+  expect(state.patternClaims).toEqual([patternEvent(snap.coin, snap.frame, pattern.time, pattern.pattern)]);
   expect(state.alerts.every((a) => a.triggered)).toBe(true);
   expect(state.points).toBe(
     Object.values(settings.points).reduce((a, b) => a + b, 0) -

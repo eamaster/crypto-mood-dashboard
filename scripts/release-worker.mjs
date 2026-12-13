@@ -59,7 +59,9 @@ for (let attempt = 1; ; attempt++) {
     if (!response.ok) throw new Error("Market API returned HTTP " + response.status);
     const data = await response.json();
     if (data.coin !== "bitcoin" || data.frame !== "7D" || !(data.price?.price > 0) ||
-        !Number.isFinite(data.ta?.rsi) || !data.candles?.length || !data.signal?.label)
+        !Number.isFinite(data.ta?.rsi) || !data.candles?.length || !data.signal?.label ||
+        !Number.isFinite(data.asOf) || !["BUY", "SELL", "WAIT"].includes(data.plan?.action) ||
+        !data.plan.reason || !Number.isFinite(data.plan.nextClose))
       throw new Error("Market API returned an incompatible snapshot.");
     console.log("Verified production market snapshot from " + data.source);
     break;

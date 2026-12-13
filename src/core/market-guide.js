@@ -2,6 +2,14 @@ import { orderCents } from "./orders";
 import { practice } from "../config/practice";
 import { settings } from "../config/constants";
 
+// Keep at least cent precision and extra digits for lower-priced assets.
+// Apply this only to display levels and alert drafts, never to the signal or order math.
+export function displayLevel(value) {
+  if (!Number.isFinite(value) || value <= 0) return value;
+  const digits = Math.min(8, Math.max(2, 4 - Math.floor(Math.log10(value))));
+  return Number(value.toFixed(digits));
+}
+
 export function observedRange(candles) {
   const recent = candles.slice(-settings.levelCandles);
   return {
