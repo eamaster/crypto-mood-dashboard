@@ -11,7 +11,7 @@ import { build } from "esbuild";
 import { patternEvent, settlementInterval } from "../src/core/quest";
 import { settings } from "../src/config/constants";
 import { maxBuyQuantity, orderCents, unitsPerCoin } from "../src/core/orders";
-import { forecast, valid } from "../src/worker/reasoning";
+import { describeForecast, forecast, valid } from "../src/worker/reasoning";
 
 const vapid = generateKeyPairSync("ec", {namedCurve:"prime256v1"});
 const pushKey = JSON.stringify(vapid.privateKey.export({format:"jwk"}));
@@ -418,10 +418,6 @@ it("validates grounded AI output, uses the fallback, and caches its response", a
   const value = {
     sentiment: "NEUTRAL",
     confidence: 55,
-    keyLevels: levels,
-    patternOutlook: "Range",
-    riskWarning: "Volatile",
-    rationale: ["a", "b", "c"],
   };
   const env = {
     RATE_LIMIT_KV: {
@@ -441,7 +437,7 @@ it("validates grounded AI output, uses the fallback, and caches its response", a
     );
   expect(calls).toEqual([settings.primary, settings.fallback]);
   expect(
-    valid({ ...value, keyLevels: { ...levels, support: 4 } }, levels),
+    valid({ ...value, keyLevels: { ...levels, support: 4 } }),
   ).toBe(false);
 });
 
@@ -629,8 +625,7 @@ it("delivers only opted-in alert batches, preserving independent device preferen
 it("keeps usable quotes, headlines and forecasts when both caches refuse writes", async () => {
   const fail = async () => { throw new Error("cache unavailable"); };
   const levels = { support: 11, resistance: 15 };
-  const insight = { sentiment: "NEUTRAL", confidence: 50, keyLevels: levels,
-    riskWarning: "Prices can change.", patternOutlook: "Range bound.", rationale: ["a", "b", "c"] };
+  const insight = { sentiment: "NEUTRAL", confidence: 50 };
   const env = { RATE_LIMIT_KV: { get: fail, put: fail }, NEWSAPI_KEY: "fixture",
     AI: { run: vi.fn(async () => ({ response: insight })) } };
   vi.stubGlobal("caches", { default: { match: fail, put: fail } });
@@ -646,4 +641,23 @@ it("keeps usable quotes, headlines and forecasts when both caches refuse writes"
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+
+it("grounds AI commentary in measured prices even when the model disagrees", () => {
+  const vote = {sentiment:"BULLISH",confidence:79};
+  const ta = {sma20:105,sma50:110,patterns:[],rsi:32.3};
+  const levels = {support:90,resistance:120};
+  const data = {ta,close:99,levels,newsTone:"neutral"};
+  const ai = describeForecast(vote,"30D",data);
+  expect(ai.keyLevels).toEqual(levels);
+  expect(ai.rationale[0]).toContain("$99.00 · below");
+  expect(ai.rationale[1]).toContain("below the 50-candle");
+  expect(ai.rationale[2]).toContain("no matching pattern");
+  expect(ai.patternOutlook).toContain("a rise");
+  expect(describeForecast(vote,"7D",{...data,close:111}).rationale[0]).toContain("above");
+  expect(describeForecast(null,"7D",data)).toBeNull();
+  expect(valid({...vote,rationale:["The price is above 105"]})).toBe(false);
+  expect(valid({...vote,confidence:101})).toBe(false);
+  expect(valid({...vote,sentiment:"BUY"})).toBe(false);
 });

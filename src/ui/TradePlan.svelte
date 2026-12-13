@@ -135,6 +135,7 @@
       >
       {#if snapshot.ai}
         <p>{snapshot.ai.patternOutlook}</p>
+        <b>What the market data shows</b>
         <ul>
           {#each snapshot.ai.rationale as reason}<li>{reason}</li>{/each}
         </ul>
