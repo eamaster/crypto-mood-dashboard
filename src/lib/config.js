@@ -8,3 +8,8 @@ export function workspaceHref(path) {
   return (secure ? WORKER_URL : base) + path;
 }
 export const accountHref = workspaceHref("/account");
+
+export function marketHref(path, { coin, frame }, options = {}) {
+  const search = new URLSearchParams({ coin, frame, ...options });
+  return WORKER_URL + path + "?" + search;
+}

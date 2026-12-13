@@ -38,3 +38,14 @@ it("finds the latest visible match without carrying an earlier vote forward", ()
   expect(indicators([hammer,plain],1).latestPattern).toBeNull();
   expect(indicators([]).latestPattern).toBeNull();
 });
+
+it("recognizes engulfing reversals in both directions and balances contradictory patterns", () => {
+  const down = { time: 1, open: 11, close: 10, low: 9, high: 12 };
+  const up = { time: 2, open: 10, close: 11, low: 9, high: 12 };
+  expect(patterns(up, down)).toEqual(["Bullish Reversal"]);
+  expect(patterns(down, up)).toEqual(["Bearish Reversal"]);
+  expect(patterns({ ...down, close: 10.25 }, up)).toEqual([]);
+  const ta = indicators([up, down]);
+  expect(consensus(ta, null, null).votes.pattern).toBe(-1);
+  expect(consensus({ ...ta, patterns: ["Hammer", ...ta.patterns] }, null, null).votes.pattern).toBe(0);
+});

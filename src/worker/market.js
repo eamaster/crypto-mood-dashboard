@@ -1,10 +1,11 @@
 import { readPublic, writePublic } from "./public-cache";
 import { SUPPORTED_COINS, frames, settings } from "../config/constants";
 import { indicators, consensus } from "../core/analysis";
-import { analyzeSentimentWithKeywords } from "../core/headlines";
+import { scoreHeadline, summarizeHeadlines } from "../core/headlines";
 import { headlines } from "./headline-feed";
 import { sma, bollinger, rsiSeries } from "../core/indicators";
-import { observedRange } from "../core/market-guide";
+import { tradePlan } from "../core/trade-plan";
+import { observedRange, currentGuide } from "../core/market-guide";
 import { forecast, forecastKey } from "./reasoning";
 
 export class Fault extends Error {
@@ -36,7 +37,7 @@ export async function series(env, coin, frame) {
   const { minutes } = frames[frame],
     { symbol } = SUPPORTED_COINS[coin];
   return cached(
-    `candles:2:${coin}:${frame}`,
+    `candles:3:${coin}:${frame}:${Math.floor(Date.now() / (minutes * 60000))}`,
     settings.marketTTL,
     async () => {
       for (const source of ["Kraken", "Coinbase"]) {
@@ -140,69 +141,78 @@ export async function news(env, coin) {
     env.RATE_LIMIT_KV,
   );
 }
-export async function marketGuide(env, coin, frame) {
+// Quest and alert drafts can reuse the forecast for this exact candle without
+// downloading the news feed or scheduling a model invocation.
+export async function marketContext(env, coin, frame) {
   const [{ candles }, price] = await Promise.all([
     series(env, coin, frame),
     quote(env, coin),
   ]);
-  const oscillator = rsiSeries(candles.map(c => c.close)).slice(-settings.levelCandles);
   const key = forecastKey(coin, frame, candles.at(-1).time);
-  const cachedAI = await readPublic(key, env.RATE_LIMIT_KV);
+  const hit = await readPublic(key, env.RATE_LIMIT_KV);
+  if (!currentGuide({price})) throw new Fault(503, "Waiting for a fresh quote.");
+  return { candles, price, ai: hit?.value };
+}
+export async function marketGuide(env, coin, frame) {
+  const { candles, price, ai } = await marketContext(env, coin, frame);
+  const oscillator = rsiSeries(candles.map(c => c.close)).slice(-settings.levelCandles);
   return {
     coin, frame, price, asOf: Date.now(), ...observedRange(candles),
     rsi: oscillator.at(-1),
     rsiLow: Math.min(...oscillator),
     rsiHigh: Math.max(...oscillator),
-    outlook: cachedAI?.value?.patternOutlook ?? null,
+    outlook: ai?.patternOutlook ?? null,
   };
 }
 export async function snapshot(env, coin, frame) {
-  const [{ candles, source }, price, articles] = await Promise.all([
+  const [{ candles, source }, initialQuote, stories] = await Promise.all([
     series(env, coin, frame),
     quote(env, coin),
     news(env, coin).catch(() => []),
   ]);
   const ta = indicators(candles, frames[frame].count),
     last = candles.at(-1),
-    titles = articles.map((a) => a.title);
+    titles = stories.map(a => a.title);
+  const step = frames[frame].minutes * 60000;
+  const buckets = new Map();
+  const scores = stories.map(scoreHeadline);
+  const articles = stories.map((story, i) => {
+    const time = Math.floor(Date.parse(story.publishedAt) / step) * step;
+    if (!buckets.has(time)) buckets.set(time, []);
+    buckets.get(time).push(scores[i]);
+    return { ...story, tone: scores[i].sentiment };
+  });
   const { levels } = observedRange(candles);
   const oscillator = rsiSeries(candles.map((c) => c.close));
   const ai = await forecast(env, coin, frame, {
-    ta,
+    ta: { ...ta, latestPattern: undefined },
+    candleMinutes: frames[frame].minutes,
     levels,
     titles,
     close: last.close,
     time: last.time,
   });
-  const mood = titles.length ? analyzeSentimentWithKeywords(titles) : null;
+  const mood = scores.length ? summarizeHeadlines(scores) : null;
   const signal = consensus(
     ta,
-    mood ? mood.score / 5 : null,
+    mood ? (mood.category === "neutral" ? 0 : mood.score / 5) : null,
     ai ? { BULLISH: 1, BEARISH: -1, NEUTRAL: 0 }[ai.sentiment] : null,
   );
+  // A cached quote can expire while the news or model request is in progress.
+  const price = currentGuide({ price: initialQuote }) ? initialQuote : await quote(env, coin);
+  const context = {
+    coin, frame, source, price, articles, mood, ta, levels, ai, signal, asOf: Date.now(),
+  };
   return {
-    coin,
-    frame,
-    source,
-    price,
-    articles,
-    mood,
-    ta,
-    levels,
-    ai,
-    signal,
+    ...context,
+    plan: tradePlan(context, last),
     candles: candles.slice(-frames[frame].count).map((c, index, displayed) => {
       const endIndex = candles.length - displayed.length + index + 1;
       const window = candles
         .slice(Math.max(0, endIndex - 50), endIndex)
         .map((row) => row.close);
       const bands = bollinger(window);
-      const end = c.time + frames[frame].minutes * 60000;
-      const observed = articles.filter(
-        (a) =>
-          Date.parse(a.publishedAt) >= c.time &&
-          Date.parse(a.publishedAt) < end,
-      );
+      const observed = buckets.get(c.time);
       return {
         ...c,
         rsi: oscillator[endIndex - 1],
@@ -210,8 +220,8 @@ export async function snapshot(env, coin, frame) {
         sma50: sma(window, 50),
         upper: bands?.upper ?? null,
         lower: bands?.lower ?? null,
-        sentiment: observed.length
-          ? analyzeSentimentWithKeywords(observed).score
+        sentiment: observed
+          ? summarizeHeadlines(observed).score
           : null,
       };
     }),

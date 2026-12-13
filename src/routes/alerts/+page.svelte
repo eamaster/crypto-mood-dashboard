@@ -1,16 +1,18 @@
 <script>
+  import { onMount, tick } from "svelte";
   import AssetField from "../../ui/AssetField.svelte";
   import Timeframes from "../../ui/Timeframes.svelte";
   import {
     guest,
     api,
     loadGuest,
-    money,
+
     coin,
     frame,
     start,
   } from "../../ui/state";
   import { guide, refreshGuide } from "../../ui/market-guide";
+  import { priceLabel } from "../../ui/market-display";
   import { priceTrigger } from "../../core/market-guide";
   import { SUPPORTED_COINS } from "../../config/constants";
   import { accountHref } from "../../lib/config";
@@ -41,8 +43,19 @@
     target = undefined;
     feedback = "";
   }
+  onMount(() => {
+    const params = new URLSearchParams(location.search);
+    const limit = Number(params.get("target"));
+    const condition = params.get("op");
+    if (params.get("coin") !== $coin || !["<", ">"].includes(condition) ||
+        !Number.isFinite(limit) || limit <= 0) return;
+    op = condition;
+    tick().then(() => {
+      if (params.get("coin") === $coin) target = limit;
+    });
+  });
   const format = (value, kind) =>
-    kind === "price" ? money(value) : String(value);
+    kind === "price" ? priceLabel(value) : String(value);
   async function update(id) {
     if (working) return;
     const order = { coin: $coin, frame: $frame, metric, op, target };
@@ -134,7 +147,7 @@
     </div>
     {#if observation}
       <div class="line">
-        <span>Price</span><strong>{money(observation.price.price)}</strong>
+        <span>Price</span><strong>{priceLabel(observation.price.price)}</strong>
       </div>
       <div class="line">
         <span>RSI (14)</span><strong>{observation.rsi.toFixed(2)}</strong>

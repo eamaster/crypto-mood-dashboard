@@ -18,35 +18,39 @@ export function patterns(c: Candle, prior?: Candle) {
   const found = [];
   if (lower >= 2 * body && upper <= body / 2) found.push("Hammer");
   if (upper >= 2 * body && lower <= body / 2) found.push("Shooting Star");
+  // A reversal requires an opposite body that covers the previous one.
+  const direction = Math.sign(c.close - c.open);
   if (
     prior &&
-    prior.open > prior.close &&
-    c.close > c.open &&
-    c.open <= prior.close &&
-    c.close >= prior.open
+    Math.sign(prior.close - prior.open) === -direction &&
+    (c.open - prior.close) * direction <= 0 &&
+    (c.close - prior.open) * direction >= 0
   )
-    found.push("Bullish Reversal");
+    found.push(direction > 0 ? "Bullish Reversal" : "Bearish Reversal");
   return found;
 }
 
-export function indicators(candles: Candle[], visibleCount = candles.length) {
-  let latestPattern: { time: number; names: string[] } | null = null;
-  let currentPatterns: string[] = [];
-  for (let i = candles.length - 1; i >= Math.max(0, candles.length - visibleCount); i--) {
+export function latestMatch(candles: Candle[], visibleCount = candles.length) {
+  const start = Math.max(0, candles.length - visibleCount);
+  for (let i = candles.length - 1; i >= start; i--) {
     const names = patterns(candles[i], candles[i - 1]);
-    if (i === candles.length - 1) currentPatterns = names;
-    if (names.length) {
-      latestPattern = { time: candles[i].time, names };
-      break;
-    }
+    if (names.length) return { time: candles[i].time, names };
   }
+  return null;
+}
+
+export function indicators(candles: Candle[], visibleCount = candles.length) {
+  const latestPattern = latestMatch(candles, visibleCount);
   const closes = candles.map((c) => c.close);
   return {
     rsi: rsiWilder(closes),
     sma20: sma(closes, 20),
     sma50: sma(closes, 50),
     bands: bollinger(closes),
-    patterns: currentPatterns,
+    patterns:
+      latestPattern && latestPattern.time === candles.at(-1)?.time
+        ? latestPattern.names
+        : [],
     latestPattern,
   };
 }
@@ -56,17 +60,19 @@ export function consensus(
   news: number | null,
   ai: number | null,
 ) {
+  const bearish = ta.patterns.some(
+    (p) => p === "Shooting Star" || p === "Bearish Reversal",
+  );
+  const bullish = ta.patterns.some(
+    (p) => p === "Hammer" || p === "Bullish Reversal",
+  );
   const votes = {
     trend:
       ta.sma20 === null || ta.sma50 === null
         ? null
         : Math.sign(ta.sma20 - ta.sma50),
     momentum: ta.rsi === null ? null : ta.rsi < 30 ? 1 : ta.rsi > 70 ? -1 : 0,
-    pattern: ta.patterns.includes("Shooting Star")
-      ? -1
-      : ta.patterns.some((p) => ["Hammer", "Bullish Reversal"].includes(p))
-        ? 1
-        : 0,
+    pattern: Number(bullish) - Number(bearish),
     news,
     ai,
   };

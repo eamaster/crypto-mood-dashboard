@@ -1,6 +1,8 @@
 <script>
   import { accountHref, workspaceHref } from "../lib/config";
   import "../ui/workspace.css";
+  import { browser } from "$app/environment";
+  import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
   import { base } from "$app/paths";
   import { page } from "$app/stores";
@@ -19,6 +21,12 @@
     money,
     restoreSelection,
   } from "../ui/state";
+  if (browser) restoreSelection($page.url.searchParams);
+  afterNavigate(({ to, from }) => {
+    if (from?.url && to?.url?.searchParams.has("coin") &&
+        (from.url.pathname !== to.url.pathname || from.url.search !== to.url.search))
+      restoreSelection(to.url.searchParams);
+  });
   let menuOpen = false;
   let dark = true,
     working = false;
@@ -44,7 +52,6 @@
   onMount(() => {
     dark = localStorage.getItem("theme") !== "light";
     theme();
-    restoreSelection();
     const a = coin.subscribe((v) => sessionStorage.setItem("coin", v)),
       b = frame.subscribe((v) => sessionStorage.setItem("frame", v));
     loadGuest()
@@ -85,7 +92,7 @@
         href={workspaceHref(link[1])}>{link[0]}</a
       >{/each}
   </nav>
-  {#if $market}<small class="feed"
+  {#if $market?.coin === $coin && $market.frame === $frame}<small class="feed"
       >● Updated {new Date(
         $market.price.timestampMs,
       ).toLocaleTimeString()}</small

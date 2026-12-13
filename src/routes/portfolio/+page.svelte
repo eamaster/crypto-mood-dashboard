@@ -1,8 +1,9 @@
 <script>
+  import { resultLabel } from "../../core/quest";
   import TradeLedger from "../../ui/TradeLedger.svelte";
   import { base } from "$app/paths";
   import { guest, money, pct } from "../../ui/state";
-  import GuestActions from "../../ui/GuestActions.svelte";
+  import PaperExchange from "../../ui/PaperExchange.svelte";
   import Chart from "../../ui/Chart.svelte";
 </script>
 
@@ -13,7 +14,7 @@
   <p>
     Exchange virtual USDT and crypto at the current market price. USD quotes use a 1:1 USDT rate.
   </p>
-  <GuestActions mode="trade" />
+  <PaperExchange />
 </section>
 {#if $guest}<div class="kpis">
     {#each [["Total equity", $guest.equity], ["Available cash", $guest.cash], ["Unrealized P&L", $guest.unrealized], ["Realized P&L", $guest.realized]] as [label, v]}<article
@@ -62,10 +63,10 @@
     <TradeLedger entries={$guest.history} />
   </section>
   <section class="surface">
-    <h2>Predictions</h2>
+    <h2 id="predictions">Predictions</h2>
     {#each $guest.predictions as p}<div class="line">
         <span>{p.coin} · {p.direction} · {p.horizon}h</span><b
-          >{p.result || "Pending"}</b
+          >{resultLabel(p)}</b
         >
       </div>{:else}<p>No predictions yet.</p>{/each}
   </section>{/if}

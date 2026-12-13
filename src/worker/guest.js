@@ -1,8 +1,10 @@
 import {book,reward} from "./book";
 import {practiceAccount} from "./practice";
 import { settings, frames, SUPPORTED_COINS } from "../config/constants";
-import { Fault, quote, snapshot, series } from "./market";
-import { indicators } from "../core/analysis";
+import { Fault, quote, marketContext, series } from "./market";
+import { patternEvent, predictionPoints, settlementTime, settlementInterval, settlementFrame } from "../core/quest";
+import { rsiWilder } from "../core/indicators";
+import { latestMatch } from "../core/analysis";
 
 import { unitsPerCoin } from "../core/orders";
 import { hash, identity, sessionResult } from "./identity";
@@ -105,45 +107,30 @@ export async function account(request, env, path, body, coin, frame) {
   if (path === "/api/portfolio/trade") {
     return book(db,env,id,coin,body);
   }
-  if (path === "/api/points/pattern" || path === "/api/points/predict") {
-    const s = await snapshot(env, coin, frame);
-    if (path.endsWith("pattern")) {
-      if (
-        !s.ta.latestPattern || s.ta.latestPattern.time !== body.time ||
-        !s.ta.latestPattern.names.includes(body.pattern)
-      )
-        throw new Fault(409, "The pattern has changed.");
-      await reward(
-        db,
-        id,
-        `pattern:${coin}:${frame}:${body.time}:${body.pattern}`,
-        settings.points.pattern,
-      ).run();
-    } else {
-      if (
-        !settings.horizons.includes(body.hours) ||
-        !["UP", "DOWN"].includes(body.direction)
-      )
-        throw new Fault(400, "Invalid prediction.");
-      const due =
-        Math.ceil((Date.now() + body.hours * 3600000) / 900000) * 900000;
-      const r = await q(
-        "INSERT OR IGNORE INTO predictions(guest,coin,direction,ai,price,due,horizon) VALUES(?,?,?,?,?,?,?)",
-        id,
-        coin,
-        body.direction,
-        s.ai?.sentiment ?? null,
-        s.price.price,
-        due,
-        body.hours,
-      ).run();
-      if (!r.meta.changes)
-        throw new Fault(
-          409,
-          "You already have an open prediction for this horizon.",
-        );
-    }
-    return { saved: true };
+  if (path === "/api/points/pattern") {
+    const { candles } = await series(env, coin, frame);
+    const latestPattern = latestMatch(candles, frames[frame].count);
+    if (!latestPattern || latestPattern.time !== body.time ||
+        !latestPattern.names.includes(body.pattern))
+      throw new Fault(409, "The latest pattern changed. Check the refreshed chart.");
+    const event = patternEvent(coin, frame, body.time, body.pattern);
+    const result = await reward(db, id, event, settings.points.pattern).run();
+    return { saved: true, awarded: result.meta.changes ? settings.points.pattern : 0 };
+  }
+  if (path === "/api/points/predict") {
+    const { hours, direction } = body;
+    if (!settings.horizons.includes(hours) || !["UP", "DOWN"].includes(direction))
+      throw new Fault(400, "Invalid prediction.");
+    // Use the cached forecast for this candle. Recording a pick never needs a new model call.
+    const { price, ai } = await marketContext(env, coin, frame);
+    const due = settlementTime(Date.now(), hours);
+    const r = await q(
+      "INSERT OR IGNORE INTO predictions(guest,coin,direction,ai,price,due,horizon) VALUES(?,?,?,?,?,?,?)",
+      id, coin, direction, ai?.sentiment ?? null, price.price, due, hours,
+    ).run();
+    if (!r.meta.changes)
+      throw new Fault(409, "You already have an open prediction for this horizon.");
+    return { saved: true, price: price.price, due };
   }
   if (path === "/api/alerts/create") {
     const { metric, op, target } = body;
@@ -185,6 +172,7 @@ export async function account(request, env, path, body, coin, frame) {
     totals,
     alerts,
     predictions,
+    claimed,
     leaderboard,
     points,
     accuracy,
@@ -209,10 +197,13 @@ export async function account(request, env, path, body, coin, frame) {
     all(q("SELECT id,coin,frame,metric,op,target,triggered FROM alerts WHERE guest=? ORDER BY triggered IS NULL DESC,triggered DESC,id DESC LIMIT 100", id)),
     all(
       q(
-        "SELECT * FROM predictions WHERE guest=? ORDER BY id DESC LIMIT 100",
+        `SELECT p.*, r.points AS awarded FROM predictions p
+          LEFT JOIN rewards r ON r.guest=p.guest AND r.event='pick:'||p.id
+          WHERE p.guest=? ORDER BY p.result IS NULL DESC, p.id DESC LIMIT 100`,
         id,
       ),
     ),
+    all(q("SELECT event FROM rewards WHERE guest=? AND event GLOB 'pattern:*' ORDER BY rowid DESC LIMIT 100", id)),
     all(
       db.prepare(
         "SELECT substr(guest,1,8) AS alias,sum(points) AS points FROM rewards GROUP BY guest ORDER BY points DESC,alias LIMIT 10",
@@ -259,6 +250,7 @@ export async function account(request, env, path, body, coin, frame) {
     history: history.map((t) => ({ ...t, quantity: t.units / unitsPerCoin })),
     alerts,
     predictions,
+    patternClaims: claimed.map(row => row.event),
     leaderboard,
     accuracy: accuracy.pct,
     points: points.total,
@@ -288,9 +280,9 @@ export async function evaluate(env, now = Date.now()) {
     let candle;
     try {
       if (!observations.has(p.coin))
-        observations.set(p.coin, series(env, p.coin, "24H"));
+        observations.set(p.coin, series(env, p.coin, settlementFrame));
       const { candles } = await observations.get(p.coin);
-      candle = candles.find((c) => c.time + 900000 === p.due);
+      candle = candles.find((c) => c.time + settlementInterval === p.due);
     } catch {
       /* Retry a missing settlement observation. */
     }
@@ -321,8 +313,7 @@ export async function evaluate(env, now = Date.now()) {
           db,
           p.guest,
           "pick:" + p.id,
-          settings.points.correct +
-            ((p.ai === "BEARISH" && result === "UP") || (p.ai === "BULLISH" && result === "DOWN") ? settings.points.beatAI : 0),
+          predictionPoints({ ...p, result }),
         ),
       );
     await db.batch(statements);
@@ -337,7 +328,7 @@ export async function evaluate(env, now = Date.now()) {
       const value =
         g.metric === "price"
           ? (await quote(env, g.coin)).price
-          : indicators((await series(env, g.coin, g.frame)).candles).rsi;
+          : rsiWilder((await series(env, g.coin, g.frame)).candles.map(c=>c.close));
       await db
         .prepare(
           "UPDATE alerts SET triggered=? WHERE triggered IS NULL AND coin=? AND (metric='price' OR frame=?) AND metric=? AND ((op='<' AND ?<target) OR (op='>' AND ?>target))",
