@@ -10,6 +10,14 @@ export function displayLevel(value) {
   return Number(value.toFixed(digits));
 }
 
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 8,
+});
+export const priceLabel = (value) =>
+  Number.isFinite(value) ? usd.format(displayLevel(value)) : "Unavailable";
+
 export function observedRange(candles) {
   const recent = candles.slice(-settings.levelCandles);
   return {

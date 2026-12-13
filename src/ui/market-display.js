@@ -1,12 +1,4 @@
-import { displayLevel } from "../core/market-guide";
-
-const usd = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 8,
-});
-export const priceLabel = (value) =>
-  Number.isFinite(value) ? usd.format(displayLevel(value)) : "Unavailable";
+export { priceLabel } from "../core/market-guide";
 
 const localTime = new Intl.DateTimeFormat(undefined, {
   month: "short",

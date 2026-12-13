@@ -6,7 +6,7 @@ import { headlines } from "./headline-feed";
 import { sma, bollinger, rsiSeries } from "../core/indicators";
 import { tradePlan } from "../core/trade-plan";
 import { observedRange, currentGuide } from "../core/market-guide";
-import { forecast, forecastKey } from "./reasoning";
+import { describeForecast, directionText, forecast, forecastKey } from "./reasoning";
 
 export class Fault extends Error {
   constructor(status, message) {
@@ -161,7 +161,7 @@ export async function marketGuide(env, coin, frame) {
     rsi: oscillator.at(-1),
     rsiLow: Math.min(...oscillator),
     rsiHigh: Math.max(...oscillator),
-    outlook: ai?.patternOutlook ?? null,
+    outlook: directionText(ai, frame),
   };
 }
 export async function snapshot(env, coin, frame) {
@@ -184,15 +184,17 @@ export async function snapshot(env, coin, frame) {
   });
   const { levels } = observedRange(candles);
   const oscillator = rsiSeries(candles.map((c) => c.close));
-  const ai = await forecast(env, coin, frame, {
+  const mood = scores.length ? summarizeHeadlines(scores) : null;
+  const input = {
+    newsTone: mood?.category ?? null,
     ta: { ...ta, latestPattern: undefined },
     candleMinutes: frames[frame].minutes,
     levels,
     titles,
     close: last.close,
     time: last.time,
-  });
-  const mood = scores.length ? summarizeHeadlines(scores) : null;
+  };
+  const ai = describeForecast(await forecast(env, coin, frame, input), frame, input);
   const signal = consensus(
     ta,
     mood ? (mood.category === "neutral" ? 0 : mood.score / 5) : null,
