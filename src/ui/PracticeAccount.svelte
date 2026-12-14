@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { api, money } from "./state";
+  import { api, loadGuest, money } from "./state";
   import { practice } from "../config/practice";
   import { SUPPORTED_COINS, settings } from "../config/constants";
   import ChatIdentity from "./ChatIdentity.svelte";
@@ -22,6 +22,7 @@
         return;
       }
       data = result;
+      if (action === "/redeem" || result.expires !== user.passExpires) await loadGuest();
       if (!profile || action === "/profile") profile = { ...data.profile };
       note =
         action === "/profile"
@@ -121,7 +122,7 @@
             disabled={busy}
             on:click={() => request("/rule", { stop: true })}>Stop rule</button
           >
-        {:else if data.expires > Date.now()}<RuleEditor
+        {:else if user.passExpires > Date.now()}<RuleEditor
             {user}
             {busy}
             arm={(body) => request("/rule", body)}
@@ -130,7 +131,8 @@
 
       <section>
         <h2>Practice points</h2>
-        <strong>{data.available} pts available</strong>
+        <strong>{user.availablePoints} pts available</strong>
+        <small>{user.points} earned · {user.spentPoints} redeemed · {user.streak} day streak</small>
         <p>
           Redeem {practice.passPoints} points for {practice.passDays} days of paper
           automation. Your lifetime rank is preserved.
@@ -138,18 +140,18 @@
         <details>
           <summary>How points work</summary>
           <p>
-            Daily check-in +{settings.points.checkin}, first trade +{settings
+            Daily check-in (UTC) +{settings.points.checkin}, first manual trade +{settings
               .points.firstTrade}, confirmed pattern +{settings.points.pattern},
             correct prediction +{settings.points.correct}, beating an opposing
             AI forecast +{settings.points.beatAI}, positive portfolio check-in +{settings
               .points.positiveROI}.
           </p>
         </details>
-        {#if data.expires > Date.now()}<p>
-            Pass active until {new Date(data.expires).toLocaleString()}.
+        {#if user.passExpires > Date.now()}<p>
+            Pass active until {new Date(user.passExpires).toLocaleString()}.
           </p>
         {:else}<button
-            disabled={busy || data.available < practice.passPoints}
+            disabled={busy || user.availablePoints < practice.passPoints}
             on:click={() => request("/redeem", {})}>Redeem practice pass</button
           >
           {#if data.checkoutPrice}<button

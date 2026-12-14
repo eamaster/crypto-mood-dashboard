@@ -60,9 +60,9 @@ body.dark-theme {
   align-items: center;
   gap: 0.6rem;
   padding: 0.7rem max(1rem, calc((100vw - 1440px) / 2));
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
-.terminal-bar nav,
+.terminal-bar .quick-links,
 .actions,
 .segments,
 .page-heading,
@@ -73,14 +73,23 @@ body.dark-theme {
   gap: 0.7rem;
   flex-wrap: wrap;
 }
-.terminal-bar nav {
+.terminal-bar .quick-links {
   flex: 1;
+  flex-wrap: nowrap;
+  gap: clamp(.05rem, .4vw, .55rem);
+}
+@media (max-width: 90rem) {
+  .terminal-bar .feed { display: none; }
+}
+@media (max-width: 78rem) {
+  .terminal-bar .quick-links { display: none; }
+  .terminal-bar .account-controls { margin-left: auto; }
 }
 .terminal-bar a,
 .workspace a {
   color: var(--accent);
 }
-.terminal-bar nav a {
+.terminal-bar .quick-links a {
   color: var(--quiet);
   font-size: 0.86rem;
 }
@@ -98,7 +107,7 @@ body.dark-theme {
   align-items: center;
   gap: .5rem;
 }
-.menu-toggle { display: none; }
+
 .workspace {
   max-width: 1360px;
   margin: auto;
@@ -244,17 +253,14 @@ body.dark-theme {
     position: static;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "brand menu theme" "account account account" "nav nav nav";
+    grid-template-areas: "brand theme menu" "account account account";
     gap: .4rem;
   }
   .wordmark { grid-area: brand; }
-  .menu-toggle { display: block; grid-area: menu; }
+  .menu-toggle { grid-area: menu; }
   .theme-toggle { grid-area: theme; }
-  .account-controls { grid-area: account; }
+  .terminal-bar .account-controls { grid-area: account; margin-left: 0; }
   .account-controls > * { flex: 1 1 auto; text-align: center; min-width: 0; }
-  .terminal-bar .feed { display: none; }
-  .terminal-bar nav { grid-area: nav; display: none; }
-  .terminal-bar nav.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
   .terminal-bar :is(button, select, .pill, nav a) { min-height: 44px; }
 
 }
@@ -280,18 +286,18 @@ body.dark-theme {
   white-space: nowrap;
 }
 
-.terminal-bar nav a,
+.terminal-bar .quick-links a,
 .wordmark,
 .actions a,
 .pill,
 .module-grid a {
   text-decoration: none;
 }
-.terminal-bar nav a {
-  padding: 0.45rem 0.65rem;
+.terminal-bar .quick-links a {
+  padding: 0.5rem 0.45rem;
   border-radius: 8px;
 }
-.terminal-bar nav a:hover,
+.terminal-bar .quick-links a:hover,
 .module-grid a:hover {
   color: var(--accent);
 }
@@ -392,6 +398,13 @@ body.dark-theme {
     align-content: center;
     line-height: 1.3;
   }
+  .terminal-bar .account-controls .cash {
+    white-space: nowrap;
+    min-width: max-content;
+  }
+  .terminal-bar .account-controls .divider { display: none; }
+  .terminal-bar .account-controls .points { display: block; }
+  .terminal-bar .account-controls select { min-width: 4.7rem; }
   .workspace {
     padding: 15px;
   }
@@ -453,7 +466,6 @@ body.dark-theme {
 @media (max-width: 850px) {
   #app:has(.messenger) .terminal-foot > span {display:none}
   #app:has(.messenger) .account-controls {display:none}
-  #app:has(.messenger) .terminal-bar:has(nav.open) .account-controls {display:flex}
 }
 @media (max-height: 480px) {
   #app:has(.messenger) .workspace { min-height: min(15rem, 64dvh); padding-block: 0; }

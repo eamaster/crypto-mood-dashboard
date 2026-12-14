@@ -1,3 +1,4 @@
+import { pointBalance } from "./rewards";
 import { practice } from "../config/practice";
 import { SUPPORTED_COINS } from "../config/constants";
 import { quote, Fault } from "./market";
@@ -89,16 +90,12 @@ export async function practiceAccount(env, user, path, body, origin) {
       }
     }
   }
-  const [profile, access, earned, rule] = await Promise.all([
+  const [profile, balance, rule] = await Promise.all([
     q(
       "SELECT full_name AS name,country,avatar FROM practice_profiles WHERE guest=?",
       id,
     ).first(),
-    q("SELECT spent,expires FROM practice_access WHERE guest=?", id).first(),
-    q(
-      "SELECT coalesce(sum(points),0) AS total FROM rewards WHERE guest=?",
-      id,
-    ).first(),
+    pointBalance(q, id),
     q(
       "SELECT coin,side,threshold,cents,state FROM practice_rules WHERE guest=?",
       id,
@@ -107,8 +104,8 @@ export async function practiceAccount(env, user, path, body, origin) {
   return {
     checkoutPrice: sandboxPrice(env),
     profile: profile ?? { name: "", country: "", avatar: "" },
-    available: earned.total - (access?.spent ?? 0),
-    expires: access?.expires ?? 0,
+    available: balance.availablePoints,
+    expires: balance.passExpires,
     rule,
   };
 }

@@ -45,7 +45,7 @@
     </section>
     <section class="surface">
       <h2>{$guest.rank}</h2>
-      <p>{$guest.points} points · {$guest.streak} day streak</p>
+      <p>{$guest.points} lifetime points · {$guest.streak} day streak</p>
       <p>
         Prediction accuracy {$guest.accuracy === null
           ? "Awaiting results"

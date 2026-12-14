@@ -2,7 +2,7 @@ import {settleCheckouts} from "./checkout";
 import {runRules} from "./practice";
 import { frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, marketGuide, news, quote, series, snapshot } from "./market";
-import { account, evaluate } from "./guest";
+import { account, evaluatePredictions, evaluateAlerts } from "./guest";
 import { analyzeSentimentWithKeywords, headlineLimit } from "../core/headlines";
 
 import { notificationTopics } from "../config/notifications";
@@ -258,10 +258,9 @@ export default {
   },
   scheduled(event, env, ctx) {
     const now = event.scheduledTime;
-    ctx.waitUntil(Promise.all([
-      settleCheckouts(env, now),
-      runRules(env, now),
-      evaluate(env, now).finally(() => deliverNotifications(env, now)),
-    ]));
+    ctx.waitUntil(settleCheckouts(env, now));
+    ctx.waitUntil(runRules(env, now));
+    ctx.waitUntil(evaluatePredictions(env, now));
+    ctx.waitUntil(evaluateAlerts(env, now).finally(() => deliverNotifications(env, now)));
   },
 };

@@ -1,8 +1,9 @@
-import {book,reward} from "./book";
-import {practiceAccount} from "./practice";
+import { book } from "./book";
+import { checkIn, pointBalance, reward, settlePick, utcDay } from "./rewards";
+import { practiceAccount } from "./practice";
 import { settings, frames, SUPPORTED_COINS } from "../config/constants";
 import { Fault, quote, marketContext, series } from "./market";
-import { patternEvent, predictionPoints, settlementTime, settlementInterval, settlementFrame } from "../core/quest";
+import { patternEvent, settlementTime, settlementInterval, settlementFrame } from "../core/quest";
 import { rsiWilder } from "../core/indicators";
 import { latestMatch } from "../core/analysis";
 
@@ -13,14 +14,28 @@ import { subscriptions } from "./push";
 import { room } from "./chat";
 import { community } from "../config/community";
 const uuid = () => crypto.randomUUID();
-const day = () => new Date().toISOString().slice(0, 10);
 const all = async (stmt) => (await stmt.all()).results;
-const ranks = (points) =>
-  points >= 100
-    ? "Alpha Strategist"
-    : points >= 25
-      ? "Pattern Scout"
-      : "Novice Analyst";
+async function valuation(q, env, id) {
+  const [wallet, positions] = await Promise.all([
+    q("SELECT cash FROM portfolios WHERE guest=?", id).first(),
+    all(q("SELECT * FROM positions WHERE guest=? AND units>0", id)),
+  ]);
+  const holdings = await Promise.all(
+    positions.map(async (p) => {
+      const tick = await quote(env, p.coin).catch(() => null);
+      return {
+        ...p,
+        quantity: p.units / unitsPerCoin,
+        value: tick ? (p.units / unitsPerCoin) * tick.price : null,
+        cost: p.basis / 100,
+      };
+    }),
+  );
+  const equity = holdings.some((p) => p.value === null)
+    ? null
+    : wallet.cash / 100 + holdings.reduce((n, p) => n + p.value, 0);
+  return {wallet, holdings, equity};
+}
 
 export async function account(request, env, path, body, coin, frame) {
   const db = env.DB;
@@ -33,7 +48,7 @@ export async function account(request, env, path, body, coin, frame) {
   const guest =
     token &&
     (await q(
-      `SELECT g.id,g.streak,g.username,m.number AS memberId,h.handle,?1 AS session
+      `SELECT g.id,g.username,m.number AS memberId,h.handle,?1 AS session
        FROM guests g JOIN room_members m ON m.guest=g.id JOIN chat_handles h ON h.member=m.number
        WHERE g.id IN (SELECT id FROM guests WHERE session=?1 UNION ALL
                       SELECT guest FROM device_sessions WHERE token=?1 AND expires>?2)`,
@@ -75,34 +90,8 @@ export async function account(request, env, path, body, coin, frame) {
   const id = guest.id;
   if (path === "/api/guest/start") return { active: true };
   if (path === "/api/points/checkin") {
-    const date = day();
-    await db.batch([
-      q(
-        "UPDATE guests SET streak=CASE WHEN last_day=date(?,'-1 day') THEN streak+1 ELSE 1 END,last_day=? WHERE id=? AND last_day IS NOT ?",
-        date,
-        date,
-        id,
-        date,
-      ),
-      reward(db, id, "checkin:" + date, settings.points.checkin),
-    ]);
-    const state = await account(
-      request,
-      env,
-      "/api/portfolio",
-      {},
-      coin,
-      frame,
-    );
-    if (state.equity !== null && state.equity > settings.startingCash) {
-      await reward(
-        db,
-        id,
-        "positive-roi:" + date,
-        settings.points.positiveROI,
-      ).run();
-    }
-    return { checkedIn: true };
+    const { equity } = await valuation(q, env, id);
+    return checkIn(db, q, id, equity);
   }
   if (path === "/api/portfolio/trade") {
     return book(db,env,id,coin,body);
@@ -165,9 +154,9 @@ export async function account(request, env, path, body, coin, frame) {
     ).run();
     return { removed: true };
   }
+  const date = utcDay();
   const [
-    wallet,
-    positions,
+    {wallet, holdings, equity},
     history,
     totals,
     alerts,
@@ -177,8 +166,7 @@ export async function account(request, env, path, body, coin, frame) {
     points,
     accuracy,
   ] = await Promise.all([
-    q("SELECT cash FROM portfolios WHERE guest=?", id).first(),
-    all(q("SELECT * FROM positions WHERE guest=? AND units>0", id)),
+    valuation(q, env, id),
     all(
       q(
         `SELECT recent.*,
@@ -197,41 +185,37 @@ export async function account(request, env, path, body, coin, frame) {
     all(q("SELECT id,coin,frame,metric,op,target,triggered FROM alerts WHERE guest=? ORDER BY triggered IS NULL DESC,triggered DESC,id DESC LIMIT 100", id)),
     all(
       q(
-        `SELECT p.*, r.points AS awarded FROM predictions p
+        `SELECT p.id,p.coin,p.price,p.direction,p.horizon,p.due,p.ai,p.result,coalesce(r.points,0) AS awarded FROM predictions p
           LEFT JOIN rewards r ON r.guest=p.guest AND r.event='pick:'||p.id
           WHERE p.guest=? ORDER BY p.result IS NULL DESC, p.id DESC LIMIT 100`,
         id,
       ),
     ),
-    all(q("SELECT event FROM rewards WHERE guest=? AND event GLOB 'pattern:*' ORDER BY rowid DESC LIMIT 100", id)),
+    // A busy asset must not hide a claim on another asset or timeframe.
+    // Order by the event's candle timestamp within each asset and frame.
+    all(q(`WITH claims AS (
+        SELECT event,substr(event,length('pattern:')+1) AS suffix FROM rewards
+        WHERE guest=? AND event GLOB 'pattern:*'
+      ), candles AS (
+        SELECT event,substr(suffix,1,instr(suffix,':')-1) AS asset,
+          substr(suffix,instr(suffix,':')+1) AS period FROM claims
+      ), ranked AS (
+        SELECT event, dense_rank() OVER (
+          PARTITION BY asset,substr(period,1,instr(period,':')-1)
+          ORDER BY cast(substr(period,instr(period,':')+1) AS INTEGER) DESC
+        ) AS recent FROM candles
+      ) SELECT event FROM ranked WHERE recent=1`, id)),
     all(
       db.prepare(
         "SELECT substr(guest,1,8) AS alias,sum(points) AS points FROM rewards GROUP BY guest ORDER BY points DESC,alias LIMIT 10",
       ),
     ),
-    q(
-      "SELECT COALESCE(sum(points),0) AS total FROM rewards WHERE guest=?",
-      id,
-    ).first(),
+    pointBalance(q, id, date),
     q(
       "SELECT 100.0*avg(result=direction) AS pct FROM predictions WHERE guest=? AND result IN ('UP','DOWN','FLAT')",
       id,
     ).first(),
   ]);
-  const holdings = await Promise.all(
-    positions.map(async (p) => {
-      const tick = await quote(env, p.coin).catch(() => null);
-      return {
-        ...p,
-        quantity: p.units / unitsPerCoin,
-        value: tick ? (p.units / unitsPerCoin) * tick.price : null,
-        cost: p.basis / 100,
-      };
-    }),
-  );
-  const equity = holdings.some((p) => p.value === null)
-    ? null
-    : wallet.cash / 100 + holdings.reduce((n, p) => n + p.value, 0);
   const cost = holdings.reduce((n, p) => n + p.cost, 0),
     unrealized = equity === null ? null : equity - wallet.cash / 100 - cost;
   return {
@@ -253,13 +237,12 @@ export async function account(request, env, path, body, coin, frame) {
     patternClaims: claimed.map(row => row.event),
     leaderboard,
     accuracy: accuracy.pct,
-    points: points.total,
-    rank: ranks(points.total),
-    streak: guest.streak,
+    ...points,
+    checkinDue: points.lastDay !== date || (equity > settings.startingCash && !points.positiveToday),
   };
 }
 
-export async function evaluate(env, now = Date.now()) {
+export async function evaluatePredictions(env, now) {
   const db = env.DB;
   await db
     .prepare("DELETE FROM request_windows WHERE minute<?")
@@ -275,6 +258,7 @@ export async function evaluate(env, now = Date.now()) {
       .bind(now, now),
   );
   const observations = new Map();
+  let writes = [];
   for (const p of pending) {
     // Settlement uses the candle ending at the precommitted UTC quarter-hour.
     let candle;
@@ -287,43 +271,35 @@ export async function evaluate(env, now = Date.now()) {
       /* Retry a missing settlement observation. */
     }
     if (!candle && now - p.due < 48 * 3600000) {
-      await db
-        .prepare("UPDATE predictions SET retry_after=? WHERE id=?")
-        .bind(now + 600000, p.id)
-        .run();
-      continue;
+      writes.push(db.prepare("UPDATE predictions SET retry_after=? WHERE id=? AND result IS NULL")
+        .bind(now + 600000, p.id));
+    } else {
+      const result = !candle
+        ? "VOID"
+        : candle.close === p.price
+          ? "FLAT"
+          : candle.close > p.price
+            ? "UP"
+            : "DOWN";
+      writes.push(...settlePick(db, p, result));
     }
-    const result = !candle
-      ? "VOID"
-      : candle.close === p.price
-        ? "FLAT"
-        : candle.close > p.price
-          ? "UP"
-          : "DOWN";
-    const statements = [
-      db
-        .prepare(
-          "UPDATE predictions SET result=? WHERE id=? AND result IS NULL",
-        )
-        .bind(result, p.id),
-    ];
-    if (result === p.direction)
-      statements.push(
-        reward(
-          db,
-          p.guest,
-          "pick:" + p.id,
-          predictionPoints({ ...p, result }),
-        ),
-      );
-    await db.batch(statements);
+    if (writes.length >= 40) {
+      await db.batch(writes);
+      writes = [];
+    }
   }
+  if (writes.length) await db.batch(writes);
+}
+
+// Push delivery must not queue behind settlement of unrelated predictions.
+export async function evaluateAlerts(env, now) {
+  const db = env.DB;
   const groups = await all(
     db.prepare(
       "SELECT DISTINCT coin,CASE WHEN metric='rsi' THEN frame END AS frame,metric FROM alerts WHERE triggered IS NULL",
     ),
   );
-  for (const g of groups) {
+  async function check(g) {
     try {
       const value =
         g.metric === "price"
@@ -339,4 +315,7 @@ export async function evaluate(env, now = Date.now()) {
       /* Unavailable exchange data is retried at the next tick. */
     }
   }
+  const concurrency = 3;
+  for (let i=0; i<groups.length; i+=concurrency)
+    await Promise.all(groups.slice(i, i + concurrency).map(check));
 }

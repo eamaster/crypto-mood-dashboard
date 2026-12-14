@@ -35,11 +35,29 @@ self.addEventListener("fetch", event => {
 
 const validTopic = topic => Object.hasOwn(notificationTopics, topic) ? topic : "chat";
 self.addEventListener("push", event => {
-  const topic = validTopic(event.data?.text());
+  const payload = event.data?.text() ?? "";
+  const test = payload.startsWith("test:");
+  const topic = validTopic(test ? payload.slice(5) : payload);
   const { title, body, tag } = notificationTopics[topic];
-  event.waitUntil(self.registration.showNotification(title, {
-    body, tag, data:{topic}, icon: base + "/icon-192.png"
-  }));
+  event.waitUntil((async () => {
+    let shown = false;
+    try {
+      await self.registration.showNotification(test ? title + " · Test" : title, {
+        body: test ? "This device can receive Crypto Mood notifications." : body,
+        tag: test ? "test-" + tag : tag,
+        renotify: true,
+        data: {topic},
+        icon: base + "/icon-192.png",
+      });
+      shown = true;
+    } catch (error) {
+      if (!test) throw error;
+    }
+    if (test) {
+      const tabs = await self.clients.matchAll({type:"window", includeUncontrolled:true});
+      for (const tab of tabs) tab.postMessage({type:"push-test", topic, shown});
+    }
+  })());
 });
 self.addEventListener("notificationclick", event => {
   event.notification.close();

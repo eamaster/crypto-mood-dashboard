@@ -16,6 +16,7 @@ function setup({
   close = 102,
   age = 0,
   lag = 0,
+  levels = { support: 90, resistance: 109 },
   news = 0.5,
   ai = 1,
   ...overrides
@@ -33,7 +34,7 @@ function setup({
     ta,
     asOf: now,
     price: { price: quote, timestampMs: now - age },
-    levels: { support: 90, resistance: 109 },
+    levels,
     signal: consensus(ta, news, ai),
   };
   return tradePlan(context, {
@@ -96,6 +97,51 @@ describe("paper trading signal", () => {
     expect(plan).toMatchObject({ action: "WAIT", reason });
     if (["stale", "incomplete"].includes(reason))
       expect(plan.watch).toBeUndefined();
+  });
+  it.each([
+    [1, 56, 97, 102, "BUY"],
+    [-1, 44, 103, 98, "SELL"],
+  ])(
+    "accepts measured follow-through without optional feeds (%i)",
+    (closeDirection, rsi, sma50, close, action) => {
+      const context = {
+        closeDirection,
+        rsi,
+        sma50,
+        close,
+        quote: close,
+        ai: null,
+        news: null,
+      };
+      expect(setup(context)).toMatchObject({
+        action,
+        supportVotes: ["momentum"],
+      });
+      expect(setup({ ...context, closeDirection: 0 }).action).toBe("WAIT");
+      expect(setup({ ...context, ai: -closeDirection }).action).toBe("WAIT");
+      expect(
+        setup({ ...context, ai: -closeDirection, news: 0.5 * closeDirection })
+          .action,
+      ).toBe(action);
+    },
+  );
+  it("explains the BTC screenshot's range break even with a contrary AI vote", () => {
+    const scenario = {
+      close: 47302.4,
+      quote: 46873.97,
+      sma20: 47663.33,
+      sma50: 47793.7,
+      rsi: 42.4,
+      ai: 1,
+      news: -0.11,
+      bands: { lower: 47149.25, upper: 48177.4 },
+      levels: { support: 47108.6, resistance: 48232.3 },
+    };
+    expect(setup(scenario)).toMatchObject({
+      action: "WAIT",
+      reason: "extended",
+      watch: { price: 47149.25, op: ">" },
+    });
   });
   it("shows only supporting inputs and carries the displayed price into the alert", () => {
     const plan = setup({ sma20: 100.33250000000001, news: -0.1, ai: 1 });

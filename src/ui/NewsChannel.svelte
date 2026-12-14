@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { loadCoinNews } from "./state";
+  import { loadCoinNews, watchNews } from "./state";
   export let asset;
   let articles = [],
     loading = false,
@@ -23,6 +23,7 @@
   }
   onMount(() => {
     refresh();
+    return watchNews(refresh);
   });
 </script>
 

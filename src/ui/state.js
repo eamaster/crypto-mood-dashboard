@@ -44,6 +44,19 @@ export async function api(path, body, signal) {
 export const loadCoinNews = (asset) =>
   api("/news?coin=" + encodeURIComponent(asset));
 
+// Refresh standalone feeds on return and at cache expiry, without polling hidden tabs.
+export function watchNews(refresh) {
+  const whenVisible = () => {
+    if (!document.hidden) refresh();
+  };
+  const timer = setInterval(whenVisible, settings.newsTTL * 1000);
+  document.addEventListener("visibilitychange", whenVisible);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", whenVisible);
+  };
+}
+
 let seq = 0,
   selection = "",
   missingRoute = false,
@@ -111,6 +124,16 @@ export async function loadGuest() {
       guest.set(null);
       return;
     }
+    if (result.checkinDue && !document.hidden) {
+      try {
+        const update = await api("/api/points/checkin", {});
+        if (request !== guestRequest) return;
+        Object.assign(result, update);
+      } catch {
+        if (request !== guestRequest) return;
+        accountIssue.set("Points refresh interrupted. Retrying on the next update.");
+      }
+    }
     const seenKey = "seen-alerts:" + result.memberId;
     const eventId = (a) => a.id + ":" + a.triggered;
     const seen = JSON.parse(sessionStorage.getItem(seenKey) || "[]");
@@ -153,7 +176,6 @@ export async function start() {
   }
   const data = await api("/api/guest/start", {});
   if (data.recovery) recovery.set(data.recovery);
-  await api("/api/points/checkin", {});
   await loadGuest();
 }
 export async function guestAction(path, body) {

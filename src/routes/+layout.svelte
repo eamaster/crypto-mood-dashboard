@@ -7,6 +7,7 @@
   import { base } from "$app/paths";
   import { page } from "$app/stores";
   import { navigation as links } from "../config/modules";
+  import WorkspaceMenu from "../ui/WorkspaceMenu.svelte";
   import { SUPPORTED_COINS } from "../config/constants";
   import {
     coin,
@@ -27,7 +28,7 @@
         (from.url.pathname !== to.url.pathname || from.url.search !== to.url.search))
       restoreSelection(to.url.searchParams);
   });
-  let menuOpen = false;
+  $: currentPath = $page.url.pathname.slice(base.length).replace(/\/$/, "") || "/";
   let dark = true,
     working = false;
   function theme() {
@@ -54,23 +55,20 @@
     theme();
     const a = coin.subscribe((v) => sessionStorage.setItem("coin", v)),
       b = frame.subscribe((v) => sessionStorage.setItem("frame", v));
-    loadGuest()
-      .then(async () => {
-        if ($guest) {
-          const { api } = await import("../ui/state");
-          await api("/api/points/checkin", {});
-          await loadGuest();
-        }
-      })
-      .catch((e) => notice.set(e.message));
+    function refreshAccount() {
+      if (!document.hidden) loadGuest();
+    }
+    loadGuest();
+    document.addEventListener("visibilitychange", refreshAccount);
     const onPush = (event) => {
       if (event.data?.type === "refresh-alerts") loadGuest();
     };
     navigator.serviceWorker?.addEventListener("message", onPush);
-    const timer = setInterval(loadGuest, 60000);
+    const timer = setInterval(refreshAccount, 60000);
     return () => {
       a();
       b();
+      document.removeEventListener("visibilitychange", refreshAccount);
       clearInterval(timer);
       navigator.serviceWorker?.removeEventListener("message", onPush);
     };
@@ -81,16 +79,10 @@
   <a class="wordmark" href={base + "/"}
     ><img src={base + "/icon-192.png"} width="24" height="24" alt="" /> Crypto Mood</a
   >
-  <button class="menu-toggle" aria-expanded={menuOpen} aria-controls="workspace-nav" on:click={() => menuOpen = !menuOpen}>Menu</button>
-  <nav id="workspace-nav" aria-label="Workspace" class:open={menuOpen}>
-    {#each links as link}<a
-        aria-current={$page.url.pathname.replace(/\/$/, "") ===
-        (base + link[1]).replace(/\/$/, "")
-          ? "page"
-          : undefined}
-        on:click={() => menuOpen = false}
-        href={workspaceHref(link[1])}>{link[0]}</a
-      >{/each}
+  <nav class="quick-links" aria-label="Workspace">
+    {#each links as [label, path]}
+      <a aria-current={currentPath === path ? "page" : undefined} href={workspaceHref(path)}>{label}</a>
+    {/each}
   </nav>
   {#if $market?.coin === $coin && $market.frame === $frame}<small class="feed"
       >● Updated {new Date(
@@ -103,15 +95,16 @@
         >{c.symbol}</option
       >{/each}</select
   >
-  {#if $guest}<a class="pill" href={workspaceHref("/wallet")}
+  {#if $guest}<a class="pill cash" href={workspaceHref("/wallet")}
       >{money($guest.cash)}</a
-    ><a class="pill" href={accountHref}>Account · {$guest.points} pts</a>{:else}<button disabled={working} on:click={() => login()}
+    ><a class="pill" href={accountHref} title={$guest.points + " lifetime points · " + $guest.spentPoints + " spent"}>Account<span class="divider"> · </span><span class="points">{$guest.availablePoints} pts left</span></a>{:else}<button disabled={working} on:click={() => login()}
       >Start as Guest</button
     ><a class="pill" href={accountHref}>Sign in</a>{/if}
   </div>
   <button class="theme-toggle" aria-label="Toggle color theme" on:click={toggle}
     >{dark ? "☀" : "☾"}</button
   >
+  <WorkspaceMenu {currentPath} />
 </header>
 {#if $recovery}<aside class="message">
     Save your guest recovery code <code>{$recovery}</code>
@@ -131,7 +124,7 @@
 <footer class="terminal-foot">
   <span><strong>Crypto Mood Dashboard</strong> · Paper trading in virtual USDT</span>
   <div>Market data · <a href="https://www.kraken.com/prices">Kraken</a> · <a href="https://exchange.coinbase.com/">Coinbase Exchange</a></div>
-  <div>Headline feeds · <a href="https://newsapi.org/">NewsAPI</a> · <a href="https://news.google.com/">Google News</a> · <a href="https://www.coindesk.com/">CoinDesk</a></div>
+  <div>Headline feeds · <a href="https://newsapi.org/">NewsAPI</a> · <a href="https://news.google.com/">Google News</a> · <a href="https://www.coindesk.com/">CoinDesk</a> · <a href="https://cointelegraph.com/">Cointelegraph</a></div>
 </footer>
 
 <style>.terminal-foot a {color:var(--accent)} .terminal-foot div {margin-top:.35rem}</style>

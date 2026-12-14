@@ -65,7 +65,7 @@ it("keeps one safe brief per story and filters duplicate and multi-story RSS tex
   const first = {
     source: "Market &amp; Co",
     url: "https://publisher.test/story",
-    publishedAt: "2026-02-02",
+    publishedAt: "2026-02-02T12:00:00Z",
     title: "New &amp; old",
     description:
       "<script>ignore</script><b>Two reports</b> &#x26; more. [+20 chars]",
@@ -90,7 +90,7 @@ it("keeps one safe brief per story and filters duplicate and multi-story RSS tex
       description: "Third",
       content: "word ".repeat(90),
     },
-  ]);
+  ], null, Date.parse("2026-02-03T01:00:00Z"));
   expect(news).toHaveLength(3);
   expect(news[0]).toMatchObject({ title: "Only a title", brief: "" });
   expect(news[1]).toMatchObject({

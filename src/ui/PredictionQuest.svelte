@@ -103,7 +103,7 @@
 <section id="quest" class="surface quest">
   <div class="section-title">
     <h2>Pattern quest</h2>
-    <small>Practice only · No orders placed</small>
+    <small>{$guest ? $guest.availablePoints + " pts available · " : ""}Practice only · No orders placed</small>
   </div>
   {#if base}<small
       >Review and confirm on the full dashboard to earn points.</small
@@ -167,14 +167,14 @@
             due,
           )}</small
         >
-        {#if pick}<small>Last {hours}h prediction · {resultLabel(pick)}</small
+        {#if pick}<small>Last {hours}h pick · {pick.direction === "UP" ? "Higher" : "Lower"} · {resultLabel(pick)}</small
           >{/if}
       {/if}
     </div>
     <div class="task">
       <div class="section-title">
         <h3>Spot the pattern</h3>
-        <b>+{points.pattern} pts each</b>
+        <b>+{points.pattern} pts per match</b>
       </div>
       {#if pattern}
         <small
