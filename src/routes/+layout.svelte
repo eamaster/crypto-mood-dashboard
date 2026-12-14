@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { base } from "$app/paths";
   import { page } from "$app/stores";
+  import { headlineSources } from "../config/news";
   import { navigation as links } from "../config/modules";
   import WorkspaceMenu from "../ui/WorkspaceMenu.svelte";
   import { SUPPORTED_COINS } from "../config/constants";
@@ -124,7 +125,7 @@
 <footer class="terminal-foot">
   <span><strong>Crypto Mood Dashboard</strong> · Paper trading in virtual USDT</span>
   <div>Market data · <a href="https://www.kraken.com/prices">Kraken</a> · <a href="https://exchange.coinbase.com/">Coinbase Exchange</a></div>
-  <div>Headline feeds · <a href="https://newsapi.org/">NewsAPI</a> · <a href="https://news.google.com/">Google News</a> · <a href="https://www.coindesk.com/">CoinDesk</a> · <a href="https://cointelegraph.com/">Cointelegraph</a></div>
+  <div>Headline feeds{#each headlineSources as source} · <a href={source.url}>{source.name}</a>{/each}</div>
 </footer>
 
 <style>.terminal-foot a {color:var(--accent)} .terminal-foot div {margin-top:.35rem}</style>

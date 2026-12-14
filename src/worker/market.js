@@ -134,7 +134,7 @@ export async function quote(env, coin) {
   });
 }
 export async function news(env, coin) {
-  const key = "headlines:5:" + coin;
+  const key = "headlines:6:" + coin;
   const cachedFeed = await readPublic(key, env.RATE_LIMIT_KV);
   const now = Date.now();
   if (cachedFeed && cachedFeed.until > now) {

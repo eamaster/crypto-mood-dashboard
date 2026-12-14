@@ -23,9 +23,9 @@
       "Trend conflict",
       "The moving averages don’t support the consensus yet.",
     ],
-    ai: [
-      "AI disagreement",
-      "AI opposes the trend. Look for momentum and a second confirmation.",
+    conflict: [
+      "Mixed outlook",
+      "AI and news disagree. Look for confirmation from momentum or a current pattern.",
     ],
     pattern: [
       "Pattern conflict",
@@ -105,6 +105,8 @@
         {priceLabel(plan.pivot)}, the 20-candle average. The trend is backed by {list.format(
           supporting,
         )}.
+        {#if snapshot.signal.votes.ai * trend < 0}The AI vote goes against this
+          setup.{/if}
         {#if !buy}Only sell coins you hold.{/if}
       </p>
     {/if}
@@ -179,9 +181,10 @@
       <small
         >The trend needs a matching consensus and a second signal. In the middle
         RSI range, momentum requires the latest close to rise with RSI above 50
-        or fall with RSI below 50. Against AI, momentum and another signal must
-        agree. The range is where recent highs and lows overlap the volatility
-        bands. Alerts use the latest quote and can fire before a candle closes.</small
+        or fall with RSI below 50. If news and AI disagree, momentum or a
+        current pattern must support the trend. The range is where recent highs
+        and lows overlap the volatility bands. Alerts use the latest quote and
+        can fire before a candle closes.</small
       >
     </details>
   {/if}
