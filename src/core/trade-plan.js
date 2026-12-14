@@ -45,18 +45,30 @@ export function tradePlan({ ta, signal, levels, price, frame, asOf }, last) {
     signal.label === "Bullish" ? 1 : signal.label === "Bearish" ? -1 : 0;
   const quote = price.price;
   const sameSide = (value) => (value - pivot) * side > 0;
-  const stretched = (value) => (side > 0 ? value >= ceiling : value <= floor);
-  const supportVotes = ["ai", "pattern", "news"].filter(
+  const supportVotes = ["momentum", "pattern", "news", "ai"].filter(
     (key) => votes[key] * side > 0,
   );
   let reason;
-  if (!side) reason = "mixed";
+  // Report the observable barrier even when other inputs are divided.
+  if (
+    quote <= floor ||
+    quote >= ceiling ||
+    last.close <= floor ||
+    last.close >= ceiling
+  )
+    reason = "extended";
+  else if (!side) reason = "mixed";
   else if (votes.trend !== side) reason = "trend";
-  else if (votes.ai === -side) reason = "ai";
   else if (votes.pattern === -side) reason = "pattern";
   else if (votes.momentum === -side) reason = "momentum";
   else if (!sameSide(last.close) || !sameSide(quote)) reason = "cross";
-  else if (stretched(quote) || stretched(last.close)) reason = "extended";
+  // A contrary model still counts in the score. Require measured momentum
+  // and another confirming input before accepting a setup against it.
+  else if (
+    votes.ai * side < 0 &&
+    (votes.momentum !== side || supportVotes.length < 2)
+  )
+    reason = "ai";
   else if (!supportVotes.length) reason = "unconfirmed";
 
   // An alert is a reminder to reassess a level. A quote alone cannot confirm a close.

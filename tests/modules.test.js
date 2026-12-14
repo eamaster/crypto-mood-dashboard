@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { modules, navigation } from "../src/config/modules";
+import { modules, navigation, extraTools } from "../src/config/modules";
 import { analyzeSentimentWithKeywords } from "../src/core/headlines";
 describe("workspace catalog", () => {
   it("resolves every tool to a SvelteKit page and includes each pinned tool exactly once", () => {
@@ -12,6 +12,13 @@ describe("workspace catalog", () => {
         ).toHaveLength(1);
     }
     expect(modules.wallet.group).toBe(modules.chat.group);
+  });
+  it("includes every catalog entry exactly once in the menu", () => {
+    const all = [...navigation, ...extraTools].map(([, path]) => path);
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.sort()).toEqual(
+      ["/", "/modules", ...Object.keys(modules).map((key) => "/" + key)].sort(),
+    );
   });
   it("scores pasted lines and provider headlines identically", () => {
     const titles = ["Bitcoin gains", "Crypto crash", "Market bulletin"];

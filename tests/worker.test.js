@@ -2,6 +2,7 @@ import {checkout,settleCheckouts} from "../src/worker/checkout";
 // @vitest-environment node
 import { createECDH, createDecipheriv, hkdfSync, randomBytes, generateKeyPairSync, verify } from "node:crypto";
 import { cacheUrl } from "../src/worker/public-cache";
+import { settlePick } from "../src/worker/rewards";
 import { news, quote } from "../src/worker/market";
 import { deliverNotifications } from "../src/worker/push";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -47,13 +48,14 @@ beforeAll(async () => {
     d1Databases: ["DB"],
     outboundService: async (req) => {
       const u = new URL(req.url);
-      if (u.hostname === "fcm.googleapis.com") {
+      if (["fcm.googleapis.com", "web.push.apple.com", "updates.push.services.mozilla.com"].includes(u.hostname)) {
         delivered.push({
           url: req.url, topic: req.headers.get("Topic"),
           encoding: req.headers.get("Content-Encoding"),
+          authorization: req.headers.get("Authorization"),
           body: Buffer.from(await req.arrayBuffer()),
         });
-        return new Response(null, { status: 201 });
+        return new Response(null, { status: u.pathname.endsWith("/expired") ? 410 : 201 });
       }
       if(u.hostname === "www.coindesk.com") return new Response("<rss><channel><item><title>Bitcoin market update</title><link>https://www.coindesk.com/example</link><pubDate>"+new Date(Date.now()-7200000).toUTCString()+"</pubDate></item></channel></rss>");
       if (u.pathname.endsWith("/stats"))
@@ -514,7 +516,7 @@ it("redeems once, keeps lifetime rank, isolates profiles, and executes an armed 
   const worker=await mf.getWorker();
   for(let i=0;i<2;i++) await worker.scheduled({scheduledTime:Date.now()});
   const portfolio=await (await req("/api/portfolio",undefined,session)).json();
-  expect(portfolio.points).toBe(37);
+  expect(portfolio).toMatchObject({points:37,availablePoints:12,spentPoints:25,rank:"Pattern Scout"});
   expect(portfolio.history).toHaveLength(1);
   expect(portfolio.history[0]).toMatchObject({automated:1,amount:1000,fee:1});
   expect((await (await req(root,undefined,session)).json()).rule.state).toBe("filled");
@@ -630,7 +632,7 @@ it("keeps usable quotes, headlines and forecasts when both caches refuse writes"
     AI: { run: vi.fn(async () => ({ response: insight })) } };
   vi.stubGlobal("caches", { default: { match: fail, put: fail } });
   vi.stubGlobal("fetch", async url => String(url).includes("newsapi.org")
-    ? Response.json({articles: [{title:"Market wrap", publishedAt:"2026-01-01",
+    ? Response.json({articles: [{title:"Bitcoin market wrap", publishedAt:new Date(Date.now()-60000).toISOString(),
         url:"https://example.org/article", description:"Latest network activity."}]})
     : Response.json({last: "13", open:"12"}));
   try {
@@ -660,4 +662,126 @@ it("grounds AI commentary in measured prices even when the model disagrees", () 
   expect(valid({...vote,rationale:["The price is above 105"]})).toBe(false);
   expect(valid({...vote,confidence:101})).toBe(false);
   expect(valid({...vote,sentiment:"BUY"})).toBe(false);
+});
+
+async function newPlayer(ip) {
+  const session = sessionCookie(await call("/api/guest/start", {}, "", ip));
+  const request = (route, data) => call("/api/" + route, data, session, ip);
+  const state = async () => (await request("guest/me")).json();
+  const { memberId } = await state();
+  const id = (await db.prepare("SELECT guest FROM room_members WHERE number=?").bind(memberId).first()).guest;
+  return { request, state, id };
+}
+
+it("credits consecutive UTC days and positive equity once, and resets only the streak on a gap", async () => {
+  for (const [ago, streak] of [[1, 6], [2, 1]]) {
+    const {id, state, request} = await newPlayer("daily");
+    await db.prepare("UPDATE guests SET streak=5,last_day=date('now',?) WHERE id=?")
+      .bind("-" + ago + " days", id).run();
+    expect((await state()).checkinDue).toBe(true);
+    const check = () => request("points/checkin", {});
+    await Promise.all([check(), check()]);
+    expect(await state()).toMatchObject({points:settings.points.checkin,streak,checkinDue:false});
+    await db.prepare("UPDATE portfolios SET cash=cash+1 WHERE guest=?").bind(id).run();
+    expect((await state()).checkinDue).toBe(true);
+    await Promise.all([check(), check()]);
+    const total = settings.points.checkin + settings.points.positiveROI;
+    expect(await state()).toMatchObject({streak,points:total,availablePoints:total,checkinDue:false});
+  }
+});
+
+it("scores opposing AI, ties, misses, unavailable candles and overlapping retries from the ledger", async () => {
+  const {id, state} = await newPlayer("settlement");
+  const now = Date.now(), due = Math.floor(now / settlementInterval) * settlementInterval;
+  const insert = (hours,price,ai,time=due,coin="bitcoin") =>
+    db.prepare("INSERT INTO predictions(guest,coin,direction,ai,price,due,horizon) VALUES(?,?,'UP',?,?,?,?)")
+      .bind(id,coin,ai,price,time,hours);
+  await db.batch([
+    insert(1,100,"BEARISH"),insert(4,101,"BULLISH"),insert(24,102,null),
+    insert(1,100,null,due - 3*86400000,"ethereum"),
+    insert(4,100,null,due - 1,"ethereum"),
+  ]);
+  const worker = await mf.getWorker();
+  const run = () => worker.scheduled({scheduledTime:now});
+  await Promise.all([run(),run()]);
+  const summary = await state();
+  const bonus = settings.points.correct + settings.points.beatAI;
+  expect(summary.points).toBe(bonus);
+  expect(summary.predictions).toEqual(expect.arrayContaining(
+    [["UP",bonus],["FLAT",0],["DOWN",0],["VOID",0],[null,0]]
+      .map(([result,awarded]) => expect.objectContaining({result,awarded})),
+  ));
+  const missed = summary.predictions.find(p => p.result === "DOWN");
+  await db.batch(settlePick(db, missed, "UP"));
+  expect((await state()).points).toBe(bonus);
+});
+
+it("keeps both matches on a candle even after more than 100 subsequent claims elsewhere", async () => {
+  const {id,state} = await newPlayer("claims");
+  const claim = event => db.prepare("INSERT INTO rewards VALUES(?,?,?)").bind(id,event,settings.points.pattern);
+  const selected = ["Hammer","Bullish Reversal"].map(name => patternEvent("bitcoin","7D",100,name));
+  await db.batch(selected.map(claim));
+  for (let i=0;i<3;i++) await db.batch(Array.from({length:40}, (_,j) => claim(patternEvent("ethereum","24H",i*40+j,"Doji"))));
+  const result = await state();
+  expect(result.patternClaims.sort()).toEqual([...selected,patternEvent("ethereum","24H",119,"Doji")].sort());
+  expect(result.points).toBe(122*settings.points.pattern);
+  expect(result.rank).toBe("Alpha Strategist");
+});
+
+function pushDevice() {
+  const client = createECDH("prime256v1"), auth = randomBytes(16);
+  const keys = {p256dh:client.generateKeys().toString("base64url"),auth:auth.toString("base64url")};
+  return {keys, decrypt: item => decryptPush(item.body,client,auth)};
+}
+it("uses real encrypted test messages, handles rotation and limits tests to the subscribed device", async () => {
+  const {request} = await newPlayer("push-check");
+  const other = await newPlayer("push-other");
+  const {keys, decrypt} = pushDevice();
+  const original = "https://web.push.apple.com/test/apple";
+  const rotated = "https://updates.push.services.mozilla.com/wpush/v2/new";
+  const set = (topic, action, endpoint = original) => request(topic + "/notifications", {action,endpoint,keys});
+  expect((await set("chat","test")).status).toBe(409);
+  expect((await set("alerts","on")).status).toBe(200);
+  expect((await other.request("alerts/notifications",{action:"test",endpoint:original,keys})).status).toBe(409);
+  expect((await (await set("alerts","test")).json()).accepted).toBe(true);
+  const alert = delivered.at(-1);
+  expect(decrypt(alert)).toBe("test:alerts");
+  expect(alert.topic).toBe("test-market-alerts");
+  const jwt = alert.authorization.match(/t=([^,]+)/)[1].split(".");
+  expect(JSON.parse(Buffer.from(jwt[1],"base64url")).aud).toBe(new URL(original).origin);
+  expect(verify("sha256",Buffer.from(jwt.slice(0,2).join(".")),{key:vapid.publicKey,dsaEncoding:"ieee-p1363"},Buffer.from(jwt[2],"base64url"))).toBe(true);
+  await set("chat","on",rotated);
+  expect(await (await set("alerts","status",rotated)).json()).toMatchObject({registered:true,active:true});
+  expect((await set("chat","test",rotated)).status).toBe(200);
+  expect(decrypt(delivered.at(-1))).toBe("test:chat");
+  const bad = "https://fcm.googleapis.com/fcm/send/expired";
+  await set("chat","on",bad);
+  expect((await set("chat","test",bad)).status).toBe(410);
+  expect((await (await set("alerts","status",bad)).json()).active).toBe(false);
+});
+
+it("delivers joined space posts to members, excludes outsiders and retries a temporary outage only once", async () => {
+  const owner = await newPlayer("push-owner"), member = await newPlayer("push-member"), outsider = await newPlayer("push-outsider");
+  const space = await (await owner.request("chat/spaces/create",{kind:"group",title:"Push room"})).json();
+  await member.request("chat/spaces/membership",{id:space.id,join:true});
+  const endpoint = "https://fcm.googleapis.com/fcm/send/room-";
+  const {keys,decrypt} = pushDevice();
+  for (const player of [member,outsider])
+    await player.request("chat/notifications",{action:"on",endpoint:endpoint+player.id,keys});
+  expect((await owner.request("chat/send",{text:"Private data must stay out of pushes",space:space.id,key:crypto.randomUUID()})).ok).toBe(true);
+  let status = 503;
+  const hits = [];
+  const tick = now => deliverNotifications({DB:db,CHAT_PUSH_JWK:pushKey},now,async (url, options)=>{
+    hits.push({url,body:Buffer.from(options.body)});
+    return new Response(null,{status});
+  });
+  const now = Date.now();
+  await tick(now);
+  await tick(now+1000);
+  expect(hits).toHaveLength(1);
+  status=201;
+  await tick(now+3600000);
+  await tick(now+3601000);
+  expect(hits.map(h => h.url)).toEqual([endpoint+member.id,endpoint+member.id]);
+  expect(decrypt(hits[1])).toBe("chat");
 });

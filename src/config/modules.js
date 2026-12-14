@@ -60,6 +60,10 @@ export const modules = {
     group: "News and sentiment",
   },
 };
+export const extraTools = Object.entries(modules)
+  .filter(([, m]) => !m.nav)
+  .map(([slug, m]) => [m.title, "/" + slug]);
+
 export const navigation = [
   ["Dashboard", "/"],
   ...Object.entries(modules)

@@ -1,5 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
-import { SUPPORTED_COINS } from "../config/constants";
+import { SUPPORTED_COINS, settings } from "../config/constants";
 
 const parser = new XMLParser({
   ignoreAttributes: true,
@@ -11,7 +11,7 @@ const headers = { "User-Agent": "CryptoMoodDashboard/1.0 (market news)" };
 async function readFeed(url, extraHeaders = {}) {
   const response = await fetch(url, {
     headers: { ...headers, ...extraHeaders },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(4000),
   });
   if (!response.ok) throw new Error("HTTP " + response.status);
   return response;
@@ -19,7 +19,8 @@ async function readFeed(url, extraHeaders = {}) {
 async function fromNewsApi(coin, key) {
   const url = new URL("https://newsapi.org/v2/everything");
   url.search = new URLSearchParams({
-    q: coin.name + " AND cryptocurrency",
+    q: `("${coin.name}" OR ${coin.symbol}) AND cryptocurrency`,
+    from: new Date(Date.now() - maxAge).toISOString(),
     language: "en",
     sortBy: "publishedAt",
     pageSize: String(limit),
@@ -30,7 +31,7 @@ async function fromNewsApi(coin, key) {
 async function fromSearch(coin) {
   const url = new URL("https://news.google.com/rss/search");
   url.search = new URLSearchParams({
-    q: coin.name + " cryptocurrency when:7d",
+    q: `"${coin.name}" cryptocurrency when:${settings.newsWindowHours}h`,
     hl: "en-US",
     gl: "US",
     ceid: "US:en",
@@ -48,24 +49,36 @@ async function rssItems(url) {
     description: a.description || a["content:encoded"],
   }));
 }
-async function fromPublisher(coin) {
-  const items = await rssItems(
-    "https://www.coindesk.com/arc/outboundfeeds/rss/",
-  );
-  const terms = [coin.name, coin.symbol].map((word) => word.toLowerCase());
-  return items
-    .filter((item) => {
-      const words = String(item.title)
-        .toLowerCase()
-        .split(/[^a-z0-9]+/);
-      return terms.some(
-        (term) =>
-          words.includes(term) ||
-          (" " + words.join(" ") + " ").includes(" " + term + " "),
-      );
-    })
-    .map((item) => ({ ...item, source: "CoinDesk" }));
+const maxAge = settings.newsWindowHours * 3600000;
+export const isRecent = (date, now) => date <= now && date > now - maxAge;
+const publishers = [
+  ["CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"],
+  ["Cointelegraph", "https://cointelegraph.com/rss"],
+];
+
+const longerNames = new Map(
+  Object.values(SUPPORTED_COINS).map((coin) => [
+    coin,
+    Object.values(SUPPORTED_COINS)
+      .filter((other) => other.name.startsWith(coin.name + " "))
+      .map((other) => " " + other.name.toLowerCase() + " "),
+  ]),
+);
+
+function mentions(title, coin) {
+  // Keep ticker matches case sensitive for common words such as LINK and DOT.
+  const words = title
+    .replace(/[^a-z0-9]+/gi, " ")
+    .trim()
+    .split(" ");
+  if (words.includes(coin.symbol)) return true;
+  let text = " " + words.join(" ").toLowerCase() + " ";
+  const name = coin.name.toLowerCase();
+  for (const other of longerNames.get(coin) ?? [])
+    text = text.replaceAll(other, " ");
+  return text.includes(" " + name + " ");
 }
+
 const entities = {
   amp: "&",
   lt: "<",
@@ -105,14 +118,21 @@ function brief(value) {
       .trimEnd() + "…"
   );
 }
-export function normalizeArticles(items) {
+export function normalizeArticles(items, coin, now = Date.now()) {
   const titles = new Set(),
     links = new Set(),
     stories = [];
-  for (const item of items) {
-    if (!item) continue;
-    const title = plainText(item.title),
-      date = Date.parse(item.publishedAt);
+  // Rank the entire pool before deduplication so a delayed copy never wins.
+  const sorted = items
+    .map((item) => ({ item, date: Date.parse(item?.publishedAt) }))
+    .filter(({ date }) => isRecent(date, now))
+    .sort((a, b) => b.date - a.date);
+  for (const { item, date } of sorted) {
+    const publisher = plainText(item.source);
+    let title = plainText(item.title);
+    if (publisher && title.endsWith(" - " + publisher))
+      title = title.slice(0, -(publisher.length + 3)).trim();
+    if (coin && !mentions(title, coin)) continue;
     let url;
     try {
       url = new URL(item.url);
@@ -122,18 +142,19 @@ export function normalizeArticles(items) {
     if (
       !title ||
       title === "[Removed]" ||
-      !Number.isFinite(date) ||
       !["http:", "https:"].includes(url.protocol) ||
       url.username ||
       url.password
     )
       continue;
     url.hash = "";
+    for (const name of [...url.searchParams.keys()])
+      if (/^(utm_|fbclid$|gclid$)/i.test(name)) url.searchParams.delete(name);
     const key = title.toLowerCase();
     if (links.has(url.href) || titles.has(key)) continue;
     links.add(url.href);
     titles.add(key);
-    const source = plainText(item.source) || url.hostname;
+    const source = publisher || url.hostname;
     // Google News RSS descriptions can be lists of links to other stories.
     const excerpt = [item.description, item.content]
       .filter(
@@ -156,28 +177,34 @@ export function normalizeArticles(items) {
       source,
       brief: brief(excerpt || ""),
     });
+    if (stories.length === limit) break;
   }
-  return stories
-    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
-    .slice(0, limit);
+  return stories;
 }
+
 export async function headlines(env, id) {
   const coin = SUPPORTED_COINS[id];
-  const feeds = env.NEWSAPI_KEY
-    ? [fromNewsApi, fromPublisher, fromSearch]
-    : [fromPublisher, fromSearch];
-  for (const feed of feeds) {
-    try {
-      const result = normalizeArticles(await feed(coin, env.NEWSAPI_KEY));
-      if (result.length) return result;
-    } catch (error) {
+  // Independent, time-bounded feeds. A successful response may still be delayed.
+  const feeds = publishers.map(([source, url]) =>
+    rssItems(url).then((items) => items.map((item) => ({ ...item, source }))),
+  );
+  feeds.push(fromSearch(coin));
+  if (env.NEWSAPI_KEY) feeds.push(fromNewsApi(coin, env.NEWSAPI_KEY));
+  const results = await Promise.allSettled(feeds);
+  return normalizeArticles(
+    results.flatMap((result, i) => {
+      if (result.status === "fulfilled") return result.value;
+      const provider =
+        publishers[i]?.[0] ??
+        (i === publishers.length ? "Google News" : "NewsAPI");
       console.warn(
         "Headline provider failed",
-        feed.name,
+        provider,
         id,
-        error.message.startsWith("HTTP ") ? error.message : error.name,
+        result.reason?.name,
       );
-    }
-  }
-  return [];
+      return [];
+    }),
+    coin,
+  );
 }

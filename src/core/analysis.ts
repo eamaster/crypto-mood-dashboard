@@ -44,6 +44,10 @@ export function indicators(candles: Candle[], visibleCount = candles.length) {
   const closes = candles.map((c) => c.close);
   return {
     rsi: rsiWilder(closes),
+    closeDirection:
+      closes.length > 1
+        ? Math.sign(closes[closes.length - 1] - closes[closes.length - 2])
+        : null,
     sma20: sma(closes, 20),
     sma50: sma(closes, 50),
     bands: bollinger(closes),
@@ -66,12 +70,24 @@ export function consensus(
   const bullish = ta.patterns.some(
     (p) => p === "Hammer" || p === "Bullish Reversal",
   );
+  // Inside the RSI extremes, require both the latest move and RSI to agree.
+  // A flat or contrary close gives no momentum confirmation.
+  const momentum =
+    ta.rsi === null
+      ? null
+      : ta.rsi < 30
+        ? 1
+        : ta.rsi > 70
+          ? -1
+          : ta.closeDirection === Math.sign(ta.rsi - 50)
+            ? ta.closeDirection
+            : 0;
   const votes = {
     trend:
       ta.sma20 === null || ta.sma50 === null
         ? null
         : Math.sign(ta.sma20 - ta.sma50),
-    momentum: ta.rsi === null ? null : ta.rsi < 30 ? 1 : ta.rsi > 70 ? -1 : 0,
+    momentum,
     pattern: Number(bullish) - Number(bearish),
     news,
     ai,
@@ -79,7 +95,8 @@ export function consensus(
   let total = 0,
     weight = 0;
   for (const key of Object.keys(votes) as (keyof typeof votes)[]) {
-    if (votes[key] === null) continue;
+    // An abstention is not evidence against a directional vote.
+    if (!votes[key]) continue;
     total += votes[key]! * settings.weights[key];
     weight += settings.weights[key];
   }

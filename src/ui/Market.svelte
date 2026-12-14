@@ -161,8 +161,7 @@
           >
         </div>{/each}
       <p class="muted">
-        Only the last closed candle votes on the pattern. Missing inputs are
-        excluded.
+        Only the last closed candle votes on the pattern. Neutral and missing inputs abstain.
       </p>
     </section>
   </div>

@@ -2,7 +2,7 @@
   import { marketPath } from "../config/deployment";
   import { onMount } from "svelte";
   import { base } from "$app/paths";
-  import { coin, api, loadCoinNews, money, pct } from "./state";
+  import { coin, api, loadCoinNews, watchNews, money, pct } from "./state";
   import HeadlineList from "./HeadlineList.svelte";
   import Chart from "./Chart.svelte";
   import { modules } from "../config/modules";
@@ -52,7 +52,11 @@
   $: if (ready) load($coin);
   onMount(() => {
     ready = true;
+    const stopNews = mode === "coin-news" && watchNews(() => {
+      if (!loading) load($coin);
+    });
     return () => {
+      if (stopNews) stopNews();
       generation++;
       clearInterval(timer);
     };

@@ -1,10 +1,7 @@
 import { Fault, quote } from "./market";
 import { settings } from "../config/constants";
 import { unitsPerCoin, quantityForCash, fillCosts } from "../core/orders";
-export const reward = (db, id, event, points) =>
-  db
-    .prepare("INSERT OR IGNORE INTO rewards VALUES(?,?,?)")
-    .bind(id, event, points);
+import { reward } from "./rewards";
 
 export async function book(db, env, id, coin, body, tick = null, rule = null) {
   const q = (sql, ...args) => db.prepare(sql).bind(...args);

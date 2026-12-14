@@ -6,18 +6,43 @@
   export let snapshot;
   export let expired;
   const reasons = {
-    stale:
+    stale: [
+      "Data expired",
       "A fresh quote and a completed candle are needed. Check again after the next update.",
-    incomplete: "The data doesn’t establish a usable price range yet.",
-    mixed:
+    ],
+    incomplete: [
+      "Missing levels",
+      "The data doesn’t establish a usable price range yet.",
+    ],
+    extended: ["Outside range"],
+    mixed: [
+      "Mixed evidence",
       "The signals have no clear direction. Wait for the trend and a second signal to agree.",
-    trend: "The moving averages don’t support the consensus yet.",
-    ai: "The AI outlook opposes the market trend. Wait for agreement.",
-    pattern: "The latest candle points against the trend.",
-    momentum: "RSI warns that the move may be stretched.",
-    cross: "The latest close and quote haven’t both confirmed the trend.",
-    unconfirmed:
-      "The trend needs support from a candle pattern, news or the AI outlook.",
+    ],
+    trend: [
+      "Trend conflict",
+      "The moving averages don’t support the consensus yet.",
+    ],
+    ai: [
+      "AI disagreement",
+      "AI opposes the trend. Look for momentum and a second confirmation.",
+    ],
+    pattern: [
+      "Pattern conflict",
+      "The latest candle points against the trend.",
+    ],
+    momentum: [
+      "RSI conflict",
+      "RSI or the latest price move runs against the setup.",
+    ],
+    cross: [
+      "Price not confirmed",
+      "The latest close and quote haven’t both confirmed the trend.",
+    ],
+    unconfirmed: [
+      "Trend alone",
+      "The trend still needs confirmation from momentum, a pattern, news or AI.",
+    ],
   };
   const list = new Intl.ListFormat("en");
   $: symbol = SUPPORTED_COINS[snapshot.coin].symbol;
@@ -33,6 +58,7 @@
   $: last = snapshot.candles.at(-1).close;
   $: next = plan.nextClose && new Date(plan.nextClose);
   const evidence = {
+    momentum: "RSI momentum",
     ai: "AI",
     pattern: "the candle pattern",
     news: "headline tone",
@@ -55,16 +81,23 @@
     <small>{symbol} · {frames[snapshot.frame].minutes} min</small>
   </div>
   <div class="verdict" role="status">
-    <strong>{wait ? "Wait" : buy ? "Buy setup" : "Sell setup"}</strong>
+    <div class="outcome">
+      <strong>{wait ? "Wait" : buy ? "Buy setup" : "Sell setup"}</strong>
+      {#if wait}<span>{reasons[plan.reason]?.[0]}</span>{/if}
+    </div>
     {#if wait}
       <p>
         {#if plan.reason === "extended"}
           {#if last >= plan.ceiling || last <= plan.floor}The last close ({priceLabel(
               last,
             )}) reached the {last >= plan.ceiling ? "upper" : "lower"} edge of the
-            range.{:else}The quote is at or beyond the recent range.{/if}
-          Wait for a close back inside.
-        {:else}{reasons[plan.reason]}{/if}
+            range.{:else}The quote ({priceLabel(quote)}) is {quote <= plan.floor
+              ? "at or below the lower"
+              : "at or above the upper"} limit ({priceLabel(
+              quote <= plan.floor ? plan.floor : plan.ceiling,
+            )}).{/if}
+          Wait for both the price and a close inside the range.
+        {:else}{reasons[plan.reason]?.[1]}{/if}
       </p>
     {:else}
       <p>
@@ -144,10 +177,11 @@
         <p>AI is unavailable. The signal uses the available market data.</p>
       {/if}
       <small
-        >The trend must agree with the consensus and have support from a current
-        pattern, news or AI. The range is where recent highs and lows overlap
-        the volatility bands. Alerts use the latest quote and can fire before a
-        candle closes.</small
+        >The trend needs a matching consensus and a second signal. In the middle
+        RSI range, momentum requires the latest close to rise with RSI above 50
+        or fall with RSI below 50. Against AI, momentum and another signal must
+        agree. The range is where recent highs and lows overlap the volatility
+        bands. Alerts use the latest quote and can fire before a candle closes.</small
       >
     </details>
   {/if}
@@ -184,6 +218,17 @@
     background: color-mix(in srgb, var(--tone) 8%, var(--panel));
     border-radius: 0.8rem;
     padding: 0.9rem 1rem;
+  }
+  .outcome {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.8rem;
+  }
+  .outcome span {
+    font-weight: 600;
+    color: var(--tone);
+    font-size: 0.9rem;
   }
   .verdict strong {
     display: block;

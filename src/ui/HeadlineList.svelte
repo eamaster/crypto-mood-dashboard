@@ -1,7 +1,7 @@
 <script>
   import { timeLabel } from "./market-display";
   import { scoreHeadline } from "../core/headlines";
-  import { SUPPORTED_COINS } from "../config/constants";
+  import { settings, SUPPORTED_COINS } from "../config/constants";
   export let articles;
   export let asset;
   const filters = ["all", "positive", "neutral", "negative"];
@@ -24,7 +24,7 @@
 <div class="news">
   <div class="section-title">
     <h2>Recent headlines</h2>
-    <small>{SUPPORTED_COINS[asset].symbol} · Newest first</small>
+    <small>{SUPPORTED_COINS[asset].symbol} · Past {settings.newsWindowHours}h · Newest first</small>
   </div>
   {#if items.length}
     <div class="toolbar">

@@ -63,12 +63,14 @@ export function describeForecast(vote, frame, { ta, close, levels, newsTone }) {
   };
 }
 export const forecastKey = (coin, frame, time) =>
-  "forecast:6:" + coin + ":" + frame + ":" + time;
+  "forecast:7:" + coin + ":" + frame + ":" + time;
 export async function forecast(env, coin, frame, input) {
   if (!env.AI) return null;
   const key = forecastKey(coin, frame, input.time);
   const hit = await readPublic(key, env.RATE_LIMIT_KV);
-  if (hit && (hit.value === null || valid(hit.value))) return hit.value;
+  // A new feed can arrive within the same candle. Reuse only a matching forecast.
+  const context = JSON.stringify([input.titles, input.close, input.newsTone]);
+  if (hit?.context === context && (hit.value === null || valid(hit.value))) return hit.value;
   for (const model of [
     env.AI_PRIMARY || settings.primary,
     env.AI_FALLBACK || settings.fallback,
@@ -113,7 +115,7 @@ export async function forecast(env, coin, frame, input) {
         result.choices?.[0]?.message?.content ?? result.response ?? result;
       const value = typeof content === "string" ? JSON.parse(content) : content;
       if (valid(value)) {
-        await writePublic(key, { value }, settings.aiTTL, env.RATE_LIMIT_KV);
+        await writePublic(key, { value, context }, settings.aiTTL, env.RATE_LIMIT_KV);
         return value;
       }
       console.warn("Forecast validation failed", model);
@@ -125,7 +127,7 @@ export async function forecast(env, coin, frame, input) {
   }
   await writePublic(
     key,
-    { value: null },
+    { value: null, context },
     settings.marketTTL,
     env.RATE_LIMIT_KV,
   );

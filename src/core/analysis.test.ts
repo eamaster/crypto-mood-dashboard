@@ -24,7 +24,7 @@ it("renormalizes when news or AI are absent", () => {
   const ta = indicators(candles);
   expect(ta.sma50).toBe(134.5);
   expect(ta.sma20).toBe(149.5);
-  expect(consensus(ta, null, null).score).toBeCloseTo(1 / 6);
+  expect(consensus(ta, null, null).score).toBeCloseTo(1 / 5);
   expect(consensus(ta, -1, -1).label).toBe("Bearish");
 });
 

@@ -2,7 +2,7 @@ import { readPublic, writePublic } from "./public-cache";
 import { SUPPORTED_COINS, frames, settings } from "../config/constants";
 import { indicators, consensus } from "../core/analysis";
 import { scoreHeadline, summarizeHeadlines } from "../core/headlines";
-import { headlines } from "./headline-feed";
+import { headlines, isRecent } from "./headline-feed";
 import { sma, bollinger, rsiSeries } from "../core/indicators";
 import { tradePlan } from "../core/trade-plan";
 import { observedRange, currentGuide } from "../core/market-guide";
@@ -134,12 +134,17 @@ export async function quote(env, coin) {
   });
 }
 export async function news(env, coin) {
-  return cached(
-    "headlines:4:" + coin,
-    settings.newsTTL,
-    () => headlines(env, coin),
-    env.RATE_LIMIT_KV,
-  );
+  const key = "headlines:5:" + coin;
+  const cachedFeed = await readPublic(key, env.RATE_LIMIT_KV);
+  const now = Date.now();
+  if (cachedFeed && cachedFeed.until > now) {
+    const current = cachedFeed.items.filter(a => isRecent(Date.parse(a.publishedAt), now));
+    if (current.length || !cachedFeed.items.length) return current;
+  }
+  const items = await headlines(env, coin);
+  const ttl = items.length ? settings.newsTTL : settings.marketTTL;
+  await writePublic(key, {items, until: Date.now() + ttl * 1000}, ttl, env.RATE_LIMIT_KV);
+  return items;
 }
 // Quest and alert drafts can reuse the forecast for this exact candle without
 // downloading the news feed or scheduling a model invocation.
@@ -198,7 +203,7 @@ export async function snapshot(env, coin, frame) {
   const signal = consensus(
     ta,
     mood ? (mood.category === "neutral" ? 0 : mood.score / 5) : null,
-    ai ? { BULLISH: 1, BEARISH: -1, NEUTRAL: 0 }[ai.sentiment] : null,
+    ai ? ({ BULLISH: 1, BEARISH: -1, NEUTRAL: 0 }[ai.sentiment] * ai.confidence) / 100 : null,
   );
   // A cached quote can expire while the news or model request is in progress.
   const price = currentGuide({ price: initialQuote }) ? initialQuote : await quote(env, coin);
