@@ -62,13 +62,14 @@ export function tradePlan({ ta, signal, levels, price, frame, asOf }, last) {
   else if (votes.pattern === -side) reason = "pattern";
   else if (votes.momentum === -side) reason = "momentum";
   else if (!sameSide(last.close) || !sameSide(quote)) reason = "cross";
-  // A contrary model still counts in the score. Require measured momentum
-  // and another confirming input before accepting a setup against it.
+  // AI and headlines already influence the consensus. If they conflict, use
+  // measured confirmation instead of granting either one a second veto.
   else if (
-    votes.ai * side < 0 &&
-    (votes.momentum !== side || supportVotes.length < 2)
+    votes.ai * votes.news < 0 &&
+    votes.momentum !== side &&
+    votes.pattern !== side
   )
-    reason = "ai";
+    reason = "conflict";
   else if (!supportVotes.length) reason = "unconfirmed";
 
   // An alert is a reminder to reassess a level. A quote alone cannot confirm a close.

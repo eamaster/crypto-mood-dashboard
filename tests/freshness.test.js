@@ -87,3 +87,19 @@ it("refreshes a candle forecast only when the news inputs change", async () => {
     await forecast(env, "bitcoin", "7D", { time: now, titles, close: 500 });
   expect(run).toHaveBeenCalledTimes(2);
 });
+
+it("keeps a fresh asset feed when search and the primary publishers have no stories", async () => {
+  vi.setSystemTime(now);
+  vi.stubGlobal(
+    "fetch",
+    async (url) =>
+      new Response(
+        new URL(url).hostname === "crypto.news"
+          ? `<rss><channel><item><title>Ethereum market update</title><link>https://crypto.news/eth</link><pubDate>${new Date(now - 60000).toUTCString()}</pubDate></item></channel></rss>`
+          : "<rss><channel /></rss>",
+      ),
+  );
+  expect(await news({ RATE_LIMIT_KV: store() }, "ethereum")).toMatchObject([
+    { source: "crypto.news", title: "Ethereum market update" },
+  ]);
+});

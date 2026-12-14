@@ -1,3 +1,4 @@
+import { publishers, apiFeed, searchFeed } from "../config/news";
 import { XMLParser } from "fast-xml-parser";
 import { SUPPORTED_COINS, settings } from "../config/constants";
 
@@ -17,7 +18,7 @@ async function readFeed(url, extraHeaders = {}) {
   return response;
 }
 async function fromNewsApi(coin, key) {
-  const url = new URL("https://newsapi.org/v2/everything");
+  const url = new URL(apiFeed.feed);
   url.search = new URLSearchParams({
     q: `("${coin.name}" OR ${coin.symbol}) AND cryptocurrency`,
     from: new Date(Date.now() - maxAge).toISOString(),
@@ -29,9 +30,9 @@ async function fromNewsApi(coin, key) {
   return data.articles.map((a) => ({ ...a, source: a.source?.name }));
 }
 async function fromSearch(coin) {
-  const url = new URL("https://news.google.com/rss/search");
+  const url = new URL(searchFeed.feed);
   url.search = new URLSearchParams({
-    q: `"${coin.name}" cryptocurrency when:${settings.newsWindowHours}h`,
+    q: `${coin.name} cryptocurrency when:${Math.ceil(settings.newsWindowHours / 24)}d`,
     hl: "en-US",
     gl: "US",
     ceid: "US:en",
@@ -51,11 +52,6 @@ async function rssItems(url) {
 }
 const maxAge = settings.newsWindowHours * 3600000;
 export const isRecent = (date, now) => date <= now && date > now - maxAge;
-const publishers = [
-  ["CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"],
-  ["Cointelegraph", "https://cointelegraph.com/rss"],
-];
-
 const longerNames = new Map(
   Object.values(SUPPORTED_COINS).map((coin) => [
     coin,
@@ -185,8 +181,8 @@ export function normalizeArticles(items, coin, now = Date.now()) {
 export async function headlines(env, id) {
   const coin = SUPPORTED_COINS[id];
   // Independent, time-bounded feeds. A successful response may still be delayed.
-  const feeds = publishers.map(([source, url]) =>
-    rssItems(url).then((items) => items.map((item) => ({ ...item, source }))),
+  const feeds = publishers.map(({ name: source, feed }) =>
+    rssItems(feed).then((items) => items.map((item) => ({ ...item, source }))),
   );
   feeds.push(fromSearch(coin));
   if (env.NEWSAPI_KEY) feeds.push(fromNewsApi(coin, env.NEWSAPI_KEY));
@@ -195,8 +191,8 @@ export async function headlines(env, id) {
     results.flatMap((result, i) => {
       if (result.status === "fulfilled") return result.value;
       const provider =
-        publishers[i]?.[0] ??
-        (i === publishers.length ? "Google News" : "NewsAPI");
+        publishers[i]?.name ??
+        (i === publishers.length ? searchFeed.name : apiFeed.name);
       console.warn(
         "Headline provider failed",
         provider,

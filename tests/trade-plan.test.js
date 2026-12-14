@@ -77,7 +77,8 @@ describe("paper trading signal", () => {
     expect(setup({ ...partial, news: 0.4 }).action).toBe("BUY");
   });
   it.each([
-    [{ ai: -1, news: 1, patterns: ["Hammer"] }, "ai"],
+    [{ ai: -1, news: 1 }, "conflict"],
+    [{ ai: 1, news: -1 }, "conflict"],
     [{ ai: 1, news: 1, patterns: ["Bearish Reversal"] }, "pattern"],
     [{ ai: 1, news: 1, rsi: 75 }, "momentum"],
     [{ quote: 99 }, "cross"],
@@ -118,13 +119,33 @@ describe("paper trading signal", () => {
         supportVotes: ["momentum"],
       });
       expect(setup({ ...context, closeDirection: 0 }).action).toBe("WAIT");
-      expect(setup({ ...context, ai: -closeDirection }).action).toBe("WAIT");
+      expect(setup({ ...context, ai: -closeDirection }).action).toBe(action);
       expect(
         setup({ ...context, ai: -closeDirection, news: 0.5 * closeDirection })
           .action,
       ).toBe(action);
     },
   );
+  it("counts AI once when the trend, close and current pattern agree", () => {
+    expect(setup({ ai: -1, news: 1, patterns: ["Hammer"] })).toMatchObject({
+      action: "BUY",
+      supportVotes: ["pattern", "news"],
+    });
+    expect(
+      setup({
+        ai: 0.6,
+        news: null,
+        patterns: ["Bearish Reversal"],
+        quote: 98,
+        close: 98,
+        sma50: 104,
+        rsi: 36,
+      }),
+    ).toMatchObject({
+      action: "SELL",
+      supportVotes: ["pattern"],
+    });
+  });
   it("explains the BTC screenshot's range break even with a contrary AI vote", () => {
     const scenario = {
       close: 47302.4,
@@ -144,8 +165,10 @@ describe("paper trading signal", () => {
     });
   });
   it("shows only supporting inputs and carries the displayed price into the alert", () => {
-    const plan = setup({ sma20: 100.33250000000001, news: -0.1, ai: 1 });
-    expect(plan.supportVotes).toEqual(["ai"]);
+    const inputs = { sma20: 100.33250000000001, news: -0.1, ai: 1 };
+    expect(setup(inputs).reason).toBe("conflict");
+    const plan = setup({ ...inputs, closeDirection: 1 });
+    expect(plan.supportVotes).toEqual(["momentum", "ai"]);
     expect(plan.watch).toEqual({ price: 100.33, op: "<" });
     expect(priceLabel(plan.pivot)).toBe("$" + plan.watch.price);
     expect(priceLabel(0.14324501)).toBe("$0.14325");
