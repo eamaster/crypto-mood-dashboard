@@ -4,6 +4,7 @@
   import { accountHref, workspaceHref } from "../lib/config";
   import { guest } from "./state";
   import AssetField from "./AssetField.svelte";
+  import ProjectSupport from "./ProjectSupport.svelte";
 
   export let currentPath;
   let drawer;
@@ -67,6 +68,7 @@
   <div class="sheet">
     <div class="top">
       <strong>Menu</strong>
+      <ProjectSupport compact />
       <button aria-label="Close menu" on:click={close}>
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">
           <path d="M5 5l14 14M5 19L19 5" />
@@ -122,9 +124,6 @@
 </dialog>
 
 <style>
-  :global(html:has(#workspace-menu[open])) {
-    overflow: hidden;
-  }
   svg {
     flex: none;
     fill: none;
@@ -187,7 +186,11 @@
     display: flex;
     flex-direction: column;
   }
+  .top strong {
+    margin-inline-end: auto;
+  }
   .top {
+    gap: .5rem;
     display: flex;
     align-items: center;
     justify-content: space-between;

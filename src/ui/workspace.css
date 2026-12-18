@@ -1,6 +1,9 @@
 * {
   box-sizing: border-box;
 }
+html:has(dialog[open]) {
+  overflow: hidden;
+}
 body {
   min-height: 100vh;
 }

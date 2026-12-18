@@ -94,3 +94,11 @@ A saved account can spend 25 available points for seven days of practice automat
 The bot checks one user-defined price trigger on the existing five-minute schedule. Each armed rule can execute one buy or sell up to 100 virtual USDT. Stop it in Account. Filled and unfilled rules require manual rearming. The pass expires, quotes can move between checks, and insufficient balances prevent execution. Bots use the same ledger and constraints as manual trades. New simulated fills charge 0.10% on gross value rounded up to a cent. Buy costs include the commission, and sell proceeds are net of commission. Historical fills have a zero fee.
 
 Crypto.com Pay checkout is optional and **sandbox only**. Register the Worker return domain in a test merchant dashboard, configure the Worker secret `CRYPTOPAY_TEST_KEY` and a positive integer `PRACTICE_PASS_USD_CENTS` in the test environment. Open Account to start checkout. The scheduler retrieves the provider payment and checks the order ID, payment ID, amount, currency and successful status before granting access. An unconfigured deployment offers points redemption only. Paper fees are virtual. Real billing, exchange execution and verified KYC require separate production integrations.
+
+### Support this project
+
+If the dashboard helps you practice trading, [star the repository on GitHub](https://github.com/eamaster/crypto-mood-dashboard) so others can find it.
+
+Voluntary contributions help maintain the market feeds and paper-trading tools. The hosted NOWPayments page lists **Dreamwebapp** as the recipient. Contributions are separate from practice passes and virtual balances. They grant no extra features or services.
+
+[Support this project](https://nowpayments.io/donation/hesam_innovation)

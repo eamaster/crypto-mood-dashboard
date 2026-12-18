@@ -9,6 +9,7 @@
   import { headlineSources } from "../config/news";
   import { navigation as links } from "../config/modules";
   import WorkspaceMenu from "../ui/WorkspaceMenu.svelte";
+  import ProjectSupport from "../ui/ProjectSupport.svelte";
   import { SUPPORTED_COINS } from "../config/constants";
   import {
     coin,
@@ -126,6 +127,7 @@
   <span><strong>Crypto Mood Dashboard</strong> · Paper trading in virtual USDT</span>
   <div>Market data · <a href="https://www.kraken.com/prices">Kraken</a> · <a href="https://exchange.coinbase.com/">Coinbase Exchange</a></div>
   <div>Headline feeds{#each headlineSources as source} · <a href={source.url}>{source.name}</a>{/each}</div>
+  {#if currentPath !== "/chat"}<ProjectSupport />{/if}
 </footer>
 
 <style>.terminal-foot a {color:var(--accent)} .terminal-foot div {margin-top:.35rem}</style>
